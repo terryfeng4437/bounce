@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#000000">
   <meta name="format-detection" content="telephone=no">
   <title>Bounce</title>
-  <meta name="claude:search" content="A relaxing bouncing ball game for phones, played inside a glowing circular arena on a black background. Players spin rotating rings to help a ball escape, grow a ball until it fills the circle, watch balls split into a swarm, or pop matching colored balls in chain reactions to clear levels. Includes a calm sleep mode with soft synth tones, ambient sound, a breathing guide and a sleep timer. Similar to satisfying physics simulation and ball escape videos.">
+  <meta name="claude:search" content="A relaxing bouncing ball game for phones, played inside a glowing circular arena on a black background. Players spin rotating rings to help a ball escape, grow a ball until it fills the circle, watch balls split into a swarm, or pop matching colored balls in chain reactions; each of the three level modes has 20 levels and a trophy ending screen. Includes a calm sleep mode with soft synth tones, ambient sound, a breathing guide and a sleep timer. Similar to satisfying physics simulation and ball escape videos.">
 
   <link rel="stylesheet" href="style.css">
 </head>
@@ -138,6 +138,27 @@
       <h2 id="help-title"></h2>
       <div class="help-body" id="help-body"></div>
       <button id="help-close" class="help-close"></button>
+    </div>
+  </div>
+
+  <!-- 第 20 关通关结局 -->
+  <div id="ending" class="ending" aria-hidden="true">
+    <div id="end-fx" class="end-fx"></div>
+    <div class="end-card">
+      <div class="trophy"><span class="rays"></span><span class="cup">🏆</span></div>
+      <h2 id="end-title"></h2>
+      <p id="end-mode" class="end-mode"></p>
+      <div class="end-stats">
+        <div><span class="label" data-i18n="score"></span><b id="end-score"></b></div>
+        <div><span class="label" data-i18n="best"></span><b id="end-best"></b></div>
+        <div><span class="label" data-i18n="time"></span><b id="end-time"></b></div>
+      </div>
+      <div class="end-badges">
+        <span data-badge="rings"></span><span data-badge="grow"></span><span data-badge="pop"></span>
+      </div>
+      <p id="end-msg" class="end-msg"></p>
+      <button id="end-again" class="help-close"></button>
+      <button id="end-other" class="end-other"></button>
     </div>
   </div>
 

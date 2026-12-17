@@ -15,6 +15,8 @@
   const ctx = canvas.getContext('2d', { alpha: false });
 
   const SUBSTEPS = 6;
+  const MAX_LEVEL = 20;                    // 破圈 / 成长 / 消除 各 20 关
+  const LEVEL_MODES = ['rings', 'grow', 'pop'];
   const MAX_BALLS = 100;
   const MAX_BALLS_SLEEP = 40;
   const MAX_PARTICLES = 500;
@@ -35,6 +37,8 @@
       rings: '破圈', grow: '成长', split: '分裂', pop: '消除',
       hintPop: '点击彩球连锁消除 · 同色相撞也会消失',
       boom: '爆破！', ballCount: '球数量',
+      finalLevel: '最终关！', endTitle: '全部 20 关通关！', time: '用时',
+      endAll: '三个模式全部通关，你太厉害了！', endNext: '还有其他模式等你挑战', playAgain: '再玩一次', otherMode: '换个模式',
       params: '参数', defaults: '恢复默认', gravity: '重力', elasticity: '弹性', speed: '球速',
       language: '语言', sleepTimer: '睡眠定时', off: '关', ambience: '环境音',
       howto: '怎么玩？',
@@ -55,6 +59,8 @@
       rings: 'Break', grow: 'Grow', split: 'Split', pop: 'Pop',
       hintPop: 'Tap a ball to chain-pop its colour · same colours that collide vanish',
       boom: 'Boom!', ballCount: 'Ball count',
+      finalLevel: 'Final level!', endTitle: 'All 20 levels cleared!', time: 'TIME',
+      endAll: 'Every mode conquered. Amazing!', endNext: 'More modes are waiting for you', playAgain: 'Play again', otherMode: 'Try another mode',
       params: 'Settings', defaults: 'Reset', gravity: 'Gravity', elasticity: 'Bounce', speed: 'Speed',
       language: 'Language', sleepTimer: 'Sleep timer', off: 'Off', ambience: 'Ambience',
       howto: 'How to play?',
@@ -75,6 +81,8 @@
       rings: 'Ausbruch', grow: 'Wachsen', split: 'Teilen', pop: 'Platzen',
       hintPop: 'Tippe einen Ball an für eine Kettenreaktion · gleiche Farben verschwinden beim Zusammenstoß',
       boom: 'Bumm!', ballCount: 'Ballanzahl',
+      finalLevel: 'Finales Level!', endTitle: 'Alle 20 Level geschafft!', time: 'ZEIT',
+      endAll: 'Alle Modi gemeistert. Unglaublich!', endNext: 'Weitere Modi warten auf dich', playAgain: 'Nochmal spielen', otherMode: 'Anderer Modus',
       params: 'Einstellungen', defaults: 'Zurücksetzen', gravity: 'Schwerkraft', elasticity: 'Sprungkraft', speed: 'Tempo',
       language: 'Sprache', sleepTimer: 'Schlaf-Timer', off: 'Aus', ambience: 'Klangteppich',
       howto: 'Wie spielt man?',
@@ -168,6 +176,10 @@
     hold: 0,
     popQueue: [],
     popActive: false,
+    runTime: 0,
+    endingOpen: false,
+    endFw: 0,
+    cleared: store.get('cleared', {}),
   };
 
   // 颜色：助眠模式下统一映射为低饱和、偏冷的蓝紫色调
@@ -506,13 +518,13 @@
 
   function buildRings() {
     const { R, level: L } = state;
-    const n = Math.min(2 + L, 10);
+    const n = 3 + Math.floor(((L - 1) * 7) / (MAX_LEVEL - 1)); // 3 → 10 层
     const rMin = R * 0.26, rMax = R * 0.9;
     const spacing = n > 1 ? (rMax - rMin) / (n - 1) : R;
     const ballR = Math.min(R * 0.04, spacing * 0.28);
     const w = Math.max(3, R * 0.014);
-    const baseSpin = Math.min(0.5 + 0.15 * L, 2.6);
-    const baseGap = Math.max(0.42, 0.95 - 0.06 * L);
+    const baseSpin = 0.5 + 0.1 * (L - 1);              // 0.5 → 2.4
+    const baseGap = 0.95 - 0.028 * (L - 1);             // 0.95 → 0.42
     state.ringBallR = ballR;
     state.rings = [];
     for (let i = 0; i < n; i++) {
@@ -520,7 +532,7 @@
       // 关卡变化：L3 起出现“往返摆动”环，L5 起出现“忽快忽慢”环
       let kind = 'normal';
       if (L >= 3 && i % 3 === 1) kind = 'flip';
-      else if (L >= 5 && i % 3 === 2) kind = 'wave';
+      else if (L >= 6 && i % 3 === 2) kind = 'wave';
       state.rings.push({
         r, w, kind,
         rot: rand(0, TAU),
@@ -538,7 +550,9 @@
     if (resetProgress) {
       state.score = 0; state.level = 1; state.bestAnnounced = false;
       state.startBest = state.best[state.mode] || 0;
+      state.runTime = 0;
     }
+    hideEnding();
     Object.assign(state, {
       balls: [], rings: [], stars: [], particles: [], hits: [], ripples: [], floats: [], fw: [],
       transition: 0, onEnd: null, playerSpin: 0, slowT: 0, levelTime: 0, zone: null,
@@ -559,7 +573,7 @@
       }
     } else if (state.mode === 'grow') {
       state.balls.push(makeBall(cx, cy - R * 0.3, rand(-0.8, 0.8) * R, 0, R * 0.05, rand(0, 360)));
-      state.zone = { a: rand(0, TAU), span: Math.max(0.38, 0.75 - 0.05 * state.level), t: 0 };
+      state.zone = { a: rand(0, TAU), span: Math.max(0.36, 0.75 - 0.02 * (state.level - 1)), t: 0 };
     } else if (state.mode === 'pop') {
       buildPopLevel();
     } else {
@@ -571,7 +585,8 @@
     }
     if (state.started) {
       const m = state.mode;
-      toast(m === 'grow' ? t('round', state.level) : m === 'split' ? t('splitStart') : t('levelStart', state.level), 1100);
+      if (m !== 'split' && state.level === MAX_LEVEL) toast(t('finalLevel'), 1400);
+      else toast(m === 'grow' ? t('round', state.level) : m === 'split' ? t('splitStart') : t('levelStart', state.level), 1100);
     }
     updateCombo(false);
     showHint();
@@ -686,8 +701,8 @@
    * ==================================================================== */
   function buildPopLevel() {
     const { cx, cy, R, level: L } = state;
-    const n = clamp(Math.round(Math.min(16 + 6 * L, 60) * settings.balls), 6, 150);
-    const colors = Math.min(3 + Math.floor((L - 1) / 2), POP_HUES.length);
+    const n = clamp(Math.round((20 + Math.round(2.2 * (L - 1))) * settings.balls), 6, 150); // 20 → 62
+    const colors = Math.min(3 + Math.floor((L - 1) / 5), POP_HUES.length);                // 3 → 6 色
     const r = R * clamp(0.085 - n * 0.0009, 0.042, 0.07);
     const place = (rad) => {
       let x = cx, y = cy;
@@ -735,7 +750,7 @@
         const ang = Math.atan2(ny, nx);
         a.sq = b.sq = 0.06 + 0.2 * str; a.sqv = b.sqv = 0;
         a.sqA = ang; b.sqA = ang + Math.PI;
-        if (a.color === b.color && -rv > R * 0.45 && Math.random() < 0.3) {
+        if (a.color === b.color && -rv > R * 0.45 && Math.random() < 0.3 - 0.01 * (state.level - 1)) {
           popBall(a); popBall(b);
         }
       }
@@ -770,6 +785,76 @@
     if (seen.size >= 4) doShake(Math.min(2 + seen.size * 0.4, 7));
   }
 
+  /* ====================================================================
+   * 关卡推进 / 通关结局
+   * ==================================================================== */
+  function nextLevel() {
+    if (state.level >= MAX_LEVEL) { showEnding(); return; }
+    state.level++;
+    startMode(false);
+  }
+
+  const endingEl = $('#ending');
+  function fmtTime(sec) {
+    const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function showEnding() {
+    const m = state.mode;
+    state.cleared[m] = true;
+    store.set('cleared', state.cleared);
+    updatePillMarks();
+    $('#end-title').textContent = t('endTitle');
+    $('#end-mode').textContent = `${t(m)} · ${MAX_LEVEL}/${MAX_LEVEL}`;
+    $('#end-score').textContent = state.score;
+    $('#end-best').textContent = state.best[m] || state.score;
+    $('#end-time').textContent = fmtTime(state.runTime);
+    $$('[data-badge]').forEach((b) => {
+      b.textContent = '★ ' + t(b.dataset.badge);
+      b.classList.toggle('on', !!state.cleared[b.dataset.badge]);
+    });
+    const allDone = LEVEL_MODES.every((mm) => state.cleared[mm]);
+    $('#end-msg').textContent = t(allDone ? 'endAll' : 'endNext');
+    $('#end-again').textContent = t('playAgain');
+    $('#end-other').textContent = t('otherMode');
+    const fx = $('#end-fx');
+    fx.textContent = '';
+    ['🎉', '✨', '⭐', '🏆', '🎊', '💫', '✨', '🎉', '⭐', '🎊', '💫', '🏆'].forEach((emo, i) => {
+      const sp = document.createElement('span');
+      sp.textContent = emo;
+      sp.style.left = `${3 + i * 8 + rand(-2, 2)}%`;
+      sp.style.animationDelay = `${rand(0, 2).toFixed(2)}s`;
+      sp.style.fontSize = `${rand(20, 34) | 0}px`;
+      fx.append(sp);
+    });
+    endingEl.classList.add('show');
+    endingEl.setAttribute('aria-hidden', 'false');
+    state.endingOpen = true;
+    state.endFw = 0.2;
+    Sound.fanfare();
+    setTimeout(() => Sound.chord(72), 1000);
+  }
+
+  function hideEnding() {
+    if (!state.endingOpen) return;
+    state.endingOpen = false;
+    endingEl.classList.remove('show');
+    endingEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function updatePillMarks() {
+    $$('.pill').forEach((p) => p.classList.toggle('done', !!state.cleared[p.dataset.mode]));
+  }
+
+  $('#end-again').addEventListener('click', () => { Sound.unlock(); startMode(true); });
+  $('#end-other').addEventListener('click', () => {
+    Sound.unlock();
+    const i = LEVEL_MODES.indexOf(state.mode);
+    const order = [1, 2, 3].map((k) => LEVEL_MODES[(i + k) % LEVEL_MODES.length]);
+    setMode(order.find((mm) => !state.cleared[mm]) || order[0]);
+  });
+
   function popCleared() {
     const { cx, cy, R } = state;
     state.popActive = false;
@@ -780,7 +865,7 @@
     addWave(cx, cy, R * 0.1, R * 1.2, 50, 0.9, 6);
     toast(t('levelClear', state.level), 1800);
     state.transition = 2.4;
-    state.onEnd = () => { state.level++; startMode(false); };
+    state.onEnd = nextLevel;
   }
 
   function onHit(b, vn, rad, ring) {
@@ -831,7 +916,7 @@
     }
     checkBest();
     b.hue = hmod(b.hue + 14 * steps);
-    growBy(b, R * 0.013 * steps);
+    growBy(b, R * 0.013 * steps * (1 - 0.02 * (state.level - 1))); // 越往后长得越慢
   }
 
   function growBy(b, amount) {
@@ -847,7 +932,7 @@
     Sound.fanfare();
     toast(t('filled') + (state.sleep ? '' : ' 🎆'), 2000);
     state.transition = 2.8;
-    state.onEnd = () => { state.level++; startMode(false); };
+    state.onEnd = nextLevel;
   }
 
   function split(b) {
@@ -912,7 +997,7 @@
       doShake(8);
       addWave(cx, cy, R * 0.15, R * 1.15, ring.hue, 0.9, 6);
       state.transition = 2.1;
-      state.onEnd = () => { state.level++; startMode(false); };
+      state.onEnd = nextLevel;
     }
   }
 
@@ -1155,6 +1240,11 @@
     }
     if (balls.some((b) => b.dead)) state.balls = balls.filter((b) => !b.dead);
     if (state.mode === 'pop' && state.popActive && state.balls.length === 0) popCleared();
+    state.runTime += dt;
+    if (state.endingOpen) {
+      state.endFw -= dt;
+      if (state.endFw <= 0) { scheduleFireworks(state.sleep ? 1 : 2); state.endFw = state.sleep ? 2 : 0.9; }
+    }
 
     const g = settings.gravity * state.R * 1.6;
     const ps = state.particles;
@@ -1590,7 +1680,7 @@
   const hudEls = { score: $('#score'), best: $('#best'), balls: $('#balls'), level: $('#level') };
   const hudLast = {};
   function updateHUD() {
-    const vals = { score: state.score, best: state.best[state.mode] || 0, balls: state.balls.length, level: state.level };
+    const vals = { score: state.score, best: state.best[state.mode] || 0, balls: state.balls.length, level: state.mode === 'split' ? '∞' : `${state.level}/${MAX_LEVEL}` };
     for (const k in vals) {
       if (hudLast[k] !== vals[k]) {
         hudLast[k] = vals[k];
@@ -1862,6 +1952,7 @@
         ['●', '成长', '小球每撞一次墙就变大一点、换个颜色，填满整个圆就过关。点击屏幕让小球往上弹；撞到边上的金色弧线，会一下子长大三倍。'],
         ['⁂', '分裂', '小球撞墙时有机会一分为二。点击舞台可以放进新球（上限默认 100 个，可在参数里调），看着画面被彩球填满就好，很解压。'],
         ['◉', '消除', '舞台里有一大堆彩球。同色的球用力撞在一起会一起消失；点一个球，它和挨着的同色球会连锁爆掉。把彩球全部清空就通关，下一关球更多、颜色更多。'],
+        ['🏆', '20 关', '破圈、成长、消除各有 20 关，越往后越难。打完第 20 关会看到通关结局，模式按钮上会亮起 ★。'],
         ['★', '星星与道具', '舞台里会冒出小图标，让球碰到就能拿到：★ 加分　❄ 圆环变慢　◠ 缺口变宽　＋ 小球变大　✸ 多 5 个球　✺ 炸掉附近的彩球'],
         ['×8', '连击', '短时间内连续得分会叠加倍率，最高 ×8，右上角会显示。'],
         ['☾', '助眠模式', '点底部的月亮按钮：颜色变柔和、节奏放慢，有呼吸引导和环境音。在参数面板里设睡眠定时，时间到会自动渐暗并停止。'],
@@ -1874,6 +1965,7 @@
         ['●', 'Grow', 'Every wall hit makes the ball a little bigger and changes its colour. Fill the whole circle to win the round. Tap to make the ball jump; hitting the golden arc makes it grow 3× as fast.'],
         ['⁂', 'Split', 'Each bounce may split a ball in two. Tap the arena to drop in new balls (100 by default, adjustable in settings) and watch the circle fill with colour.'],
         ['◉', 'Pop', 'The arena is full of coloured balls. Same-coloured balls that crash together vanish, and tapping a ball pops it along with every touching ball of its colour. Clear them all to beat the level; each new level brings more balls and more colours.'],
+        ['🏆', '20 levels', 'Break, Grow and Pop each have 20 levels that get harder as you go. Beat level 20 to see the ending, and the mode button earns a ★.'],
         ['★', 'Stars & power-ups', 'Little icons appear in the arena. Touch one with a ball to collect it: ★ points  ❄ slower rings  ◠ wider gap  ＋ bigger ball  ✸ 5 extra balls  ✺ blast nearby balls'],
         ['×8', 'Combo', 'Score again quickly to build a multiplier, up to ×8 (shown top right).'],
         ['☾', 'Sleep mode', 'Tap the moon: softer colours, a slower pace, a breathing guide and ambient sound. Set a sleep timer in settings and everything gently fades out.'],
@@ -1886,13 +1978,14 @@
         ['●', 'Wachsen', 'Bei jedem Aufprall wächst der Ball ein Stück und wechselt die Farbe. Füllt er den ganzen Kreis, ist die Runde gewonnen. Tippe, damit der Ball springt; trifft er den goldenen Bogen, wächst er dreimal so schnell.'],
         ['⁂', 'Teilen', 'Bei jedem Aufprall kann sich ein Ball teilen. Tippe in die Arena, um neue Bälle hinzuzufügen (standardmäßig bis zu 100, in den Einstellungen änderbar), und sieh zu, wie sich der Kreis mit Farbe füllt.'],
         ['◉', 'Platzen', 'Die Arena ist voller bunter Bälle. Gleichfarbige Bälle, die zusammenprallen, verschwinden; tippst du einen Ball an, platzt er mit allen berührenden Bällen seiner Farbe. Räum alle ab, um das Level zu schaffen; jedes neue Level bringt mehr Bälle und mehr Farben.'],
+        ['🏆', '20 Level', 'Ausbruch, Wachsen und Platzen haben je 20 Level, die immer schwerer werden. Schaffst du Level 20, siehst du das Finale, und der Modus-Knopf bekommt einen ★.'],
         ['★', 'Sterne & Extras', 'In der Arena tauchen kleine Symbole auf. Berühre sie mit einem Ball: ★ Punkte  ❄ langsamere Ringe  ◠ breitere Lücke  ＋ größerer Ball  ✸ 5 Extra-Bälle  ✺ sprengt Bälle in der Nähe'],
         ['×8', 'Combo', 'Punkte kurz hintereinander erhöhen den Multiplikator, bis ×8 (oben rechts).'],
         ['☾', 'Schlafmodus', 'Tippe auf den Mond: sanftere Farben, ruhigeres Tempo, Atemführung und Klangteppich. Mit dem Schlaf-Timer in den Einstellungen blendet alles sanft aus.'],
       ],
     },
   };
-  const HELP_COLORS = ['#ff5fb7', '#ffd34d', '#56c8ff', '#7dffb0', '#ffd34d', '#ffb347', '#a9b8ff'];
+  const HELP_COLORS = ['#ff5fb7', '#ffd34d', '#56c8ff', '#7dffb0', '#ffc94d', '#ffd34d', '#ffb347', '#a9b8ff'];
   const helpEl = $('#help');
   let helpWasPaused = false;
 
@@ -1944,6 +2037,7 @@
 
   /* ---------- 启动 ---------- */
   applyLang(lang);
+  updatePillMarks();
   setSleep(state.sleep, false);
   $$('[data-timer]').forEach((b) => b.classList.toggle('active', +b.dataset.timer === 0));
 

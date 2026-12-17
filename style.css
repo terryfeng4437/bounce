@@ -455,6 +455,117 @@ body.sleep .switch.on, body.sleep input[type=range]::-webkit-slider-runnable-tra
 body.sleep .help-close, body.sleep .help-card h2 { background: var(--calm); }
 body.sleep .help-card h2 { -webkit-background-clip: text; background-clip: text; }
 
+/* ---------- Mode cleared mark ---------- */
+.pill.done::after {
+  content: "★";
+  position: absolute;
+  top: 3px; right: 8px;
+  font-size: 10px;
+  color: #ffd34d;
+  text-shadow: 0 0 6px rgba(255, 211, 77, 0.8);
+}
+
+/* ---------- Ending (level 20 cleared) ---------- */
+.ending {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--sat) + 12px) 22px calc(var(--sab) + 12px);
+  background: radial-gradient(circle at 50% 40%, rgba(60, 30, 80, 0.4), rgba(0, 0, 0, 0.78));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s;
+  overflow: hidden;
+}
+.ending.show { opacity: 1; pointer-events: auto; }
+.end-card {
+  position: relative;
+  width: 100%;
+  max-width: 350px;
+  text-align: center;
+  opacity: 0;
+  transform: scale(0.5) translateY(30px);
+}
+.ending.show .end-card { animation: endIn 0.9s cubic-bezier(.2, 1.4, .4, 1) 0.15s forwards; }
+@keyframes endIn { to { opacity: 1; transform: none; } }
+.trophy { position: relative; width: 150px; height: 150px; margin: 0 auto 6px; }
+.trophy .rays {
+  position: absolute;
+  inset: -45px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255, 211, 77, 0.35) 0 8deg, transparent 8deg 22deg);
+  -webkit-mask: radial-gradient(circle, #000 20%, transparent 68%);
+  mask: radial-gradient(circle, #000 20%, transparent 68%);
+  animation: spin 9s linear infinite;
+}
+.trophy .cup {
+  position: relative;
+  display: block;
+  font-size: 96px;
+  line-height: 150px;
+  filter: drop-shadow(0 0 22px rgba(255, 200, 60, 0.85));
+  animation: bob 2.2s ease-in-out infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes bob { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-10px) rotate(4deg); } }
+.end-card h2 {
+  font-size: 28px;
+  font-weight: 900;
+  line-height: 1.15;
+  background: linear-gradient(135deg, #ffe680, #ff9f43 45%, #ff3cac);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 12px rgba(255, 160, 60, 0.5));
+}
+.end-mode { margin-top: 4px; font-size: 14px; opacity: 0.7; }
+.end-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 16px 0 12px; }
+.end-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 4px;
+  border-radius: 14px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.end-stats .label { font-size: 10px; letter-spacing: 0.12em; opacity: 0.5; }
+.end-stats b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.end-badges { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.end-badges span {
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  opacity: 0.35;
+}
+.end-badges span.on {
+  opacity: 1;
+  color: #ffd34d;
+  border-color: rgba(255, 211, 77, 0.6);
+  box-shadow: 0 0 12px rgba(255, 211, 77, 0.35);
+}
+.end-msg { margin: 12px 0 2px; font-size: 14px; opacity: 0.8; }
+.end-card .help-close { width: 100%; }
+.end-other { margin-top: 4px; padding: 12px; font-size: 14px; color: #9cf; }
+.end-fx { position: absolute; inset: 0; pointer-events: none; }
+.end-fx span { position: absolute; bottom: -50px; opacity: 0; animation: floatUp 3.6s ease-in infinite; }
+@keyframes floatUp {
+  0% { transform: translateY(0) rotate(0); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translateY(-110vh) rotate(25deg); opacity: 0; }
+}
+body.sleep .end-card h2 { background: var(--calm); -webkit-background-clip: text; background-clip: text; filter: none; }
+body.sleep .trophy .rays { background: repeating-conic-gradient(rgba(150, 170, 255, 0.2) 0 8deg, transparent 8deg 22deg); animation-duration: 24s; }
+body.sleep .trophy .cup { filter: drop-shadow(0 0 14px rgba(150, 170, 255, 0.5)); animation-duration: 5s; }
+@media (prefers-reduced-motion: reduce) {
+  .trophy .rays, .trophy .cup, .end-fx span { animation: none; }
+}
+
 /* ---------- Night (sleep timer finished) ---------- */
 #night {
   position: fixed;
