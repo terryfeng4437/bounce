@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bounce">
+  <meta name="theme-color" content="#000000">
+  <meta name="format-detection" content="telephone=no">
+  <title>Bounce</title>
+  <meta name="claude:search" content="A relaxing bouncing ball game for phones, played inside a glowing circular arena on a black background. Players spin rotating rings to help a ball escape, grow a ball until it fills the circle, or watch balls split into a swarm. Includes a calm sleep mode with soft synth tones, ambient sound, a breathing guide and a sleep timer. Similar to satisfying physics simulation and ball escape videos.">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部数据栏 -->
+    <header id="hud">
+      <div class="stat"><span class="label" data-i18n="score"></span><span id="score" class="val">0</span></div>
+      <div class="stat"><span class="label" data-i18n="best"></span><span id="best" class="val">0</span></div>
+      <div class="stat"><span class="label" data-i18n="balls"></span><span id="balls" class="val">1</span></div>
+      <div class="stat"><span class="label" data-i18n="level"></span><span id="level" class="val">1</span></div>
+    </header>
+
+    <!-- 中间物理舞台 -->
+    <main id="stage">
+      <canvas id="c"></canvas>
+      <div id="combo"></div>
+      <div id="breath"></div>
+      <div id="toast"></div>
+      <div id="hint"></div>
+    </main>
+
+    <!-- 底部控制区 -->
+    <footer id="controls">
+      <div id="drawer" class="drawer" aria-hidden="true">
+        <div class="drawer-head">
+          <span><span data-i18n="params"></span> <span id="timer-left" class="timer-left"></span></span>
+          <button id="btn-defaults" class="text-btn" data-i18n="defaults"></button>
+        </div>
+        <div class="row">
+          <span class="name" data-i18n="language"></span>
+          <div class="seg lang-seg">
+            <button data-lang="zh">中文</button>
+            <button data-lang="en">EN</button>
+            <button data-lang="de">DE</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="name" data-i18n="sleepTimer"></span>
+          <div class="seg" id="timer-seg">
+            <button data-timer="0" data-i18n="off"></button>
+            <button data-timer="15">15′</button>
+            <button data-timer="30">30′</button>
+            <button data-timer="60">60′</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="name" data-i18n="ambience"></span>
+          <span class="flex"></span>
+          <button id="btn-amb" class="switch on" aria-label="ambience"></button>
+        </div>
+        <label class="row">
+          <span class="name" data-i18n="gravity"></span>
+          <input type="range" data-setting="gravity" min="0" max="3" step="0.05" value="1">
+          <span class="num" id="v-gravity">1.00</span>
+        </label>
+        <label class="row">
+          <span class="name" data-i18n="elasticity"></span>
+          <input type="range" data-setting="elasticity" min="0.6" max="1.1" step="0.01" value="1">
+          <span class="num" id="v-elasticity">1.00</span>
+        </label>
+        <label class="row">
+          <span class="name" data-i18n="speed"></span>
+          <input type="range" data-setting="speed" min="0.5" max="2" step="0.05" value="1">
+          <span class="num" id="v-speed">1.00</span>
+        </label>
+      </div>
+
+      <nav class="modes" id="modes">
+        <span class="pill-bg"></span>
+        <button class="pill active" data-mode="rings" data-i18n="rings"></button>
+        <button class="pill" data-mode="grow" data-i18n="grow"></button>
+        <button class="pill" data-mode="split" data-i18n="split"></button>
+      </nav>
+
+      <div class="actions">
+        <button id="btn-pause" class="icon-btn" aria-label="pause">
+          <svg viewBox="0 0 24 24" class="i-pause"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+          <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+        </button>
+        <button id="btn-restart" class="icon-btn" aria-label="restart">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>
+        </button>
+        <button id="btn-mute" class="icon-btn" aria-label="mute">
+          <svg viewBox="0 0 24 24" class="i-sound" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+          <svg viewBox="0 0 24 24" class="i-muted" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+        </button>
+        <button id="btn-sleep" class="icon-btn" aria-label="sleep mode">
+          <svg viewBox="0 0 24 24"><path d="M20.5 14.6A8.5 8.5 0 1 1 9.4 3.5a7 7 0 0 0 11.1 11.1z"/></svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" aria-label="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 启动遮罩：用于 iOS 音频解锁 -->
+  <div id="start" class="overlay">
+    <div class="logo">
+      <span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span>
+    </div>
+    <h1>Bounce</h1>
+    <p class="sub" data-i18n="sub"></p>
+    <div class="tap" data-i18n="tap"></div>
+    <p class="tip" data-i18n="tip"></p>
+    <div class="seg lang-seg overlay-lang">
+      <button data-lang="zh">中文</button>
+      <button data-lang="en">English</button>
+      <button data-lang="de">Deutsch</button>
+    </div>
+  </div>
+
+  <!-- 睡眠定时结束后的黑屏 -->
+  <div id="night"><p data-i18n="goodnight"></p><p class="small" data-i18n="tapWake"></p></div>
+
+  <script src="game.js"></script>
+</body>
+</html>
