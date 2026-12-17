@@ -19,6 +19,7 @@
   const MAX_BALLS_SLEEP = 40;
   const MAX_PARTICLES = 500;
   const BREATH_IN = 4, BREATH_OUT = 6; // 呼吸引导：吸 4 秒 / 呼 6 秒
+  const POP_HUES = [345, 48, 140, 200, 275, 22]; // 消除模式的球色
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem('bounce.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
@@ -31,7 +32,9 @@
   const I18N = {
     zh: {
       score: '得分', best: '最佳', balls: '球数', level: '关卡',
-      rings: '破圈', grow: '成长', split: '分裂',
+      rings: '破圈', grow: '成长', split: '分裂', pop: '消除',
+      hintPop: '点击彩球连锁消除 · 同色相撞也会消失',
+      boom: '爆破！',
       params: '参数', defaults: '恢复默认', gravity: '重力', elasticity: '弹性', speed: '球速',
       language: '语言', sleepTimer: '睡眠定时', off: '关', ambience: '环境音',
       howto: '怎么玩？',
@@ -49,7 +52,9 @@
     },
     en: {
       score: 'SCORE', best: 'BEST', balls: 'BALLS', level: 'LEVEL',
-      rings: 'Break', grow: 'Grow', split: 'Split',
+      rings: 'Break', grow: 'Grow', split: 'Split', pop: 'Pop',
+      hintPop: 'Tap a ball to chain-pop its colour · same colours that collide vanish',
+      boom: 'Boom!',
       params: 'Settings', defaults: 'Reset', gravity: 'Gravity', elasticity: 'Bounce', speed: 'Speed',
       language: 'Language', sleepTimer: 'Sleep timer', off: 'Off', ambience: 'Ambience',
       howto: 'How to play?',
@@ -67,7 +72,9 @@
     },
     de: {
       score: 'PUNKTE', best: 'REKORD', balls: 'BÄLLE', level: 'LEVEL',
-      rings: 'Ausbruch', grow: 'Wachsen', split: 'Teilen',
+      rings: 'Ausbruch', grow: 'Wachsen', split: 'Teilen', pop: 'Platzen',
+      hintPop: 'Tippe einen Ball an für eine Kettenreaktion · gleiche Farben verschwinden beim Zusammenstoß',
+      boom: 'Bumm!',
       params: 'Einstellungen', defaults: 'Zurücksetzen', gravity: 'Schwerkraft', elasticity: 'Sprungkraft', speed: 'Tempo',
       language: 'Sprache', sleepTimer: 'Schlaf-Timer', off: 'Aus', ambience: 'Klangteppich',
       howto: 'Wie spielt man?',
@@ -126,7 +133,7 @@
     breathT: 0,
     score: 0,
     level: 1,
-    best: store.get('best', { rings: 0, grow: 0, split: 0 }),
+    best: { rings: 0, grow: 0, split: 0, pop: 0, ...store.get('best', {}) },
     bestAnnounced: false,
     combo: 0,
     comboTimer: 0,
@@ -159,6 +166,8 @@
     flash: 0,
     flashHue: 0,
     hold: 0,
+    popQueue: [],
+    popActive: false,
   };
 
   // 颜色：助眠模式下统一映射为低饱和、偏冷的蓝紫色调
@@ -351,7 +360,7 @@
     hit(strength) {
       if (!this.ready()) return;
       const now = this.ctx.currentTime;
-      const gap = state.sleep ? 0.24 : state.balls.length > 20 ? 0.05 : 0.025;
+      const gap = state.sleep ? 0.24 : state.mode === 'pop' ? 0.09 : state.balls.length > 20 ? 0.05 : 0.025;
       if (now - this.lastHit < gap) return;
       this.lastHit = now;
       if (state.sleep) this.tone(this.nextNote(), 0.3 + strength * 0.4, 0, 2.8, true);
@@ -366,6 +375,27 @@
     fanfare() {
       if (state.sleep) [0, 4, 7, 11, 14].forEach((s, i) => this.tone(55 + s, 0.45, i * 0.25, 3.5, true));
       else [0, 4, 7, 12, 16, 19, 24].forEach((s, i) => this.tone(72 + s, 0.7, i * 0.08, 1.2));
+    },
+
+    // 泡泡破裂：下滑的正弦“啵” + 推进一个旋律音
+    pop() {
+      if (!this.ready()) return;
+      const c = this.ctx, t = c.currentTime;
+      if (t - (this.lastPop || 0) < 0.035) return;
+      this.lastPop = t;
+      const o = c.createOscillator();
+      o.type = 'sine';
+      const f0 = state.sleep ? 420 : rand(650, 1100);
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f0 * 0.35, t + 0.12);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(state.sleep ? 0.1 : 0.28, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      o.connect(g); g.connect(this.bus);
+      o.start(t); o.stop(t + 0.2);
+      if (state.sleep) this.tone(this.nextNote(), 0.3, 0.02, 2.2, true);
+      else this.tone(this.nextNote(), 0.55, 0.01, 0.8);
     },
 
     chime() {
@@ -498,12 +528,15 @@
   }
 
   function startMode(resetProgress = true) {
-    if (resetProgress) { state.score = 0; state.level = 1; state.bestAnnounced = false; }
+    if (resetProgress) {
+      state.score = 0; state.level = 1; state.bestAnnounced = false;
+      state.startBest = state.best[state.mode] || 0;
+    }
     Object.assign(state, {
       balls: [], rings: [], stars: [], particles: [], hits: [], ripples: [], floats: [], fw: [],
       transition: 0, onEnd: null, playerSpin: 0, slowT: 0, levelTime: 0, zone: null,
       starTimer: rand(2.5, 4), combo: 0, comboTimer: 0,
-      waves: [], shards: [], shake: 0, flash: 0, hold: 0.55,
+      waves: [], shards: [], shake: 0, flash: 0, hold: 0.55, popQueue: [], popActive: false,
     });
     if (resetProgress) state.milestone = 0;
     const { cx, cy, R } = state;
@@ -515,12 +548,15 @@
     } else if (state.mode === 'grow') {
       state.balls.push(makeBall(cx, cy - R * 0.3, rand(-0.8, 0.8) * R, 0, R * 0.05, rand(0, 360)));
       state.zone = { a: rand(0, TAU), span: Math.max(0.38, 0.75 - 0.05 * state.level), t: 0 };
+    } else if (state.mode === 'pop') {
+      buildPopLevel();
     } else {
       const [vx, vy] = randomVel();
       state.balls.push(makeBall(cx, cy, vx, vy, R * 0.028, rand(0, 360)));
     }
     if (state.started) {
-      toast(state.mode === 'grow' ? t('round', state.level) : state.mode === 'rings' ? t('levelStart', state.level) : t('splitStart'), 1100);
+      const m = state.mode;
+      toast(m === 'grow' ? t('round', state.level) : m === 'split' ? t('splitStart') : t('levelStart', state.level), 1100);
     }
     updateCombo(false);
     showHint();
@@ -546,7 +582,7 @@
   function checkBest() {
     const m = state.mode;
     if (state.score > state.best[m]) {
-      const hadBest = state.best[m] > 0;
+      const hadBest = state.startBest > 0; // 本局开始前已有纪录，才提示“新纪录”
       state.best[m] = state.score;
       store.set('best', state.best);
       if (hadBest && !state.bestAnnounced) {
@@ -613,7 +649,7 @@
   }
 
   function step(h) {
-    const g = settings.gravity * state.R * 1.6 * (state.sleep ? 0.7 : 1);
+    const g = settings.gravity * state.R * 1.6 * (state.sleep ? 0.7 : 1) * (state.mode === 'pop' ? 0.35 : 1);
     const active = state.mode === 'rings' ? state.rings.find((r) => !r.broken) : null;
     const balls = state.balls;
     const n = balls.length;
@@ -627,6 +663,109 @@
       const vn = wallCollide(b, state.R);
       if (vn > 0) onHit(b, vn, state.R, null);
     }
+    if (state.mode === 'pop') collidePairs();
+  }
+
+  /* ====================================================================
+   * 消除模式
+   * ==================================================================== */
+  function buildPopLevel() {
+    const { cx, cy, R, level: L } = state;
+    const n = Math.min(16 + 6 * L, 60);
+    const colors = Math.min(3 + Math.floor((L - 1) / 2), POP_HUES.length);
+    const r = R * clamp(0.085 - n * 0.0009, 0.042, 0.07);
+    const place = (rad) => {
+      let x = cx, y = cy;
+      for (let k = 0; k < 40; k++) {
+        const th = rand(0, TAU), d = Math.sqrt(Math.random()) * (R - rad * 1.2);
+        x = cx + Math.cos(th) * d; y = cy + Math.sin(th) * d;
+        if (state.balls.every((o) => Math.hypot(o.x - x, o.y - y) > o.r + rad + 2)) break;
+      }
+      return [x, y];
+    };
+    for (let i = 0; i < n; i++) {
+      const [x, y] = place(r);
+      const [vx, vy] = randomVel(0.7);
+      const c = i % colors;
+      const b = makeBall(x, y, vx, vy, r, POP_HUES[c]);
+      b.color = c;
+      state.balls.push(b);
+    }
+    state.popActive = true;
+  }
+
+  // 球与球碰撞（只在消除模式）：同色且撞得够用力 → 一起消失
+  function collidePairs() {
+    const bs = state.balls, n = bs.length, R = state.R;
+    const e = Math.min(settings.elasticity, 1);
+    for (let i = 0; i < n; i++) {
+      const a = bs[i];
+      if (a.dead) continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = bs[j];
+        if (b.dead) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, rr = a.r + b.r;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= rr * rr || d2 === 0) continue;
+        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, overlap = rr - d;
+        const ma = a.r * a.r, mb = b.r * b.r, tot = ma + mb;
+        a.x -= nx * overlap * (mb / tot); a.y -= ny * overlap * (mb / tot);
+        b.x += nx * overlap * (ma / tot); b.y += ny * overlap * (ma / tot);
+        const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rv >= 0) continue;
+        const jm = (-(1 + e) * rv) / (1 / ma + 1 / mb);
+        a.vx -= (jm / ma) * nx; a.vy -= (jm / ma) * ny;
+        b.vx += (jm / mb) * nx; b.vy += (jm / mb) * ny;
+        const str = clamp(-rv / (R * 2), 0, 1);
+        const ang = Math.atan2(ny, nx);
+        a.sq = b.sq = 0.06 + 0.2 * str; a.sqv = b.sqv = 0;
+        a.sqA = ang; b.sqA = ang + Math.PI;
+        if (a.color === b.color && -rv > R * 0.45 && Math.random() < 0.3) {
+          popBall(a); popBall(b);
+        }
+      }
+    }
+  }
+
+  function popBall(b) {
+    if (b.dead) return;
+    b.dead = true;
+    burst(b.x, b.y, b.hue, state.sleep ? 8 : 16);
+    addWave(b.x, b.y, b.r * 0.8, b.r * 3, b.hue, 0.45, 3);
+    Sound.pop();
+    addScore(5, b.x, b.y, b.hue);
+  }
+
+  // 点中一个球：它和相连的同色球依次连锁爆开
+  function chainPop(start) {
+    const seen = new Set([start]);
+    let frontier = [start], depth = 0;
+    while (frontier.length) {
+      const next = [];
+      for (const a of frontier) {
+        state.popQueue.push({ b: a, t: depth * 0.07 });
+        for (const o of state.balls) {
+          if (seen.has(o) || o.dead || o.color !== start.color) continue;
+          if (Math.hypot(o.x - a.x, o.y - a.y) < (a.r + o.r) * 1.6) { seen.add(o); next.push(o); }
+        }
+      }
+      frontier = next;
+      depth++;
+    }
+    if (seen.size >= 4) doShake(Math.min(2 + seen.size * 0.4, 7));
+  }
+
+  function popCleared() {
+    const { cx, cy, R } = state;
+    state.popActive = false;
+    Sound.fanfare();
+    scheduleFireworks(state.sleep ? 1 : 4);
+    doFlash(50, 0.7);
+    doShake(8);
+    addWave(cx, cy, R * 0.1, R * 1.2, 50, 0.9, 6);
+    toast(t('levelClear', state.level), 1800);
+    state.transition = 2.4;
+    state.onEnd = () => { state.level++; startMode(false); };
   }
 
   function onHit(b, vn, rad, ring) {
@@ -765,7 +904,7 @@
   /* ====================================================================
    * 星星 & 道具
    * ==================================================================== */
-  const STAR_HUE = { star: 48, slow: 190, wide: 320, grow: 130, burst: 280 };
+  const STAR_HUE = { star: 48, slow: 190, wide: 320, grow: 130, burst: 280, bomb: 15 };
 
   function spawnStar() {
     const { cx, cy, R, mode } = state;
@@ -780,6 +919,7 @@
     let type = 'star';
     if (mode === 'rings') type = roll < 0.6 ? 'star' : roll < 0.8 ? 'slow' : 'wide';
     else if (mode === 'grow') type = roll < 0.7 ? 'star' : 'grow';
+    else if (mode === 'pop') type = roll < 0.55 ? 'star' : 'bomb';
     else type = roll < 0.7 ? 'star' : 'burst';
     for (let k = 0; k < 10; k++) {
       const th = rand(0, TAU), d = Math.sqrt(Math.random()) * (maxR - sr);
@@ -817,6 +957,17 @@
         toast(t('growUp'), 900);
         addScore(15, s.x, s.y, hue);
         growBy(b, R * 0.06);
+        break;
+      case 'bomb':
+        toast(t('boom'), 900);
+        addScore(15, s.x, s.y, hue);
+        doShake(7);
+        doFlash(hue, 0.35);
+        addWave(s.x, s.y, s.r, R * 0.38, hue, 0.6, 6);
+        for (const o of state.balls) {
+          const d = Math.hypot(o.x - s.x, o.y - s.y);
+          if (!o.dead && d < R * 0.34) state.popQueue.push({ b: o, t: d / (R * 1.4) });
+        }
         break;
       case 'burst':
         toast(t('burst'), 900);
@@ -983,7 +1134,12 @@
       }
       b.wob *= Math.exp(-2.5 * dt);
     }
+    if (state.popQueue.length) {
+      for (const q of state.popQueue) { q.t -= dt; if (q.t <= 0) popBall(q.b); }
+      state.popQueue = state.popQueue.filter((q) => q.t > 0);
+    }
     if (balls.some((b) => b.dead)) state.balls = balls.filter((b) => !b.dead);
+    if (state.mode === 'pop' && state.popActive && state.balls.length === 0) popCleared();
 
     const g = settings.gravity * state.R * 1.6;
     const ps = state.particles;
@@ -1171,6 +1327,16 @@
       ctx.stroke();
     } else if (s.type === 'wide') {
       ctx.arc(0, 0, r * 0.8, 0.7, TAU - 0.7); ctx.stroke();
+    } else if (s.type === 'bomb') {
+      ctx.arc(0, 0, r * 0.55, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const th = (i / 8) * TAU;
+        ctx.moveTo(Math.cos(th) * r * 0.72, Math.sin(th) * r * 0.72);
+        ctx.lineTo(Math.cos(th) * r * 1.08, Math.sin(th) * r * 1.08);
+      }
+      ctx.stroke();
     } else if (s.type === 'grow') {
       ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
     } else {
@@ -1409,7 +1575,7 @@
   const hudEls = { score: $('#score'), best: $('#best'), balls: $('#balls'), level: $('#level') };
   const hudLast = {};
   function updateHUD() {
-    const vals = { score: state.score, best: state.best[state.mode], balls: state.balls.length, level: state.level };
+    const vals = { score: state.score, best: state.best[state.mode] || 0, balls: state.balls.length, level: state.level };
     for (const k in vals) {
       if (hudLast[k] !== vals[k]) {
         hudLast[k] = vals[k];
@@ -1438,7 +1604,7 @@
     if (ms > 0) toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
   }
 
-  const HINT_KEY = { rings: 'hintRings', grow: 'hintGrow', split: 'hintSplit' };
+  const HINT_KEY = { rings: 'hintRings', grow: 'hintGrow', split: 'hintSplit', pop: 'hintPop' };
   const hintEl = $('#hint');
   let hintTimer = 0;
   function showHint() {
@@ -1472,7 +1638,7 @@
     $('#btn-sleep').classList.toggle('on', on);
     breathPhase = '';
     if (state.W) paintBackground();
-    if (on && state.balls.length > MAX_BALLS_SLEEP) state.balls.splice(0, state.balls.length - MAX_BALLS_SLEEP);
+    if (on && state.mode === 'split' && state.balls.length > MAX_BALLS_SLEEP) state.balls.splice(0, state.balls.length - MAX_BALLS_SLEEP);
     Sound.applyMix();
     Sound.syncAmbient();
     if (announce) toast(t(on ? 'sleepOn' : 'sleepOff'), 1600);
@@ -1623,6 +1789,16 @@
       if (state.sleep) Sound.tone(PENTA_LOW[Math.floor(rand(5, PENTA_LOW.length))], 0.3, 0, 2, true);
       else Sound.tone(PENTA[Math.floor(rand(4, PENTA.length))], 0.4, 0, 0.5);
       hintEl.classList.add('hide');
+    } else if (state.mode === 'pop') {
+      let best = null, bd = Infinity;
+      for (const b of state.balls) {
+        if (b.dead) continue;
+        const d = Math.hypot(b.x - x, b.y - y) - b.r;
+        if (d < bd) { bd = d; best = b; }
+      }
+      if (!best || bd > Math.max(R * 0.06, 14)) return; // 留一点手指容差
+      hintEl.classList.add('hide');
+      chainPop(best);
     }
   }
 
@@ -1660,7 +1836,8 @@
         ['◎', '破圈', '小球被关在一层层旋转的圆环里，每层都有一个缺口。左右拖动屏幕转动圆环，把缺口转到小球前面，小球穿过缺口，这层圆环就碎了。全部打碎就过关，越快过关奖励越多。'],
         ['●', '成长', '小球每撞一次墙就变大一点、换个颜色，填满整个圆就过关。点击屏幕让小球往上弹；撞到边上的金色弧线，会一下子长大三倍。'],
         ['⁂', '分裂', '小球撞墙时有机会一分为二。点击舞台可以放进新球（最多 100 个），看着画面被彩球填满就好，很解压。'],
-        ['★', '星星与道具', '舞台里会冒出小图标，让球碰到就能拿到：★ 加分　❄ 圆环变慢　◠ 缺口变宽　＋ 小球变大　✸ 多 5 个球'],
+        ['◉', '消除', '舞台里有一大堆彩球。同色的球用力撞在一起会一起消失；点一个球，它和挨着的同色球会连锁爆掉。把彩球全部清空就通关，下一关球更多、颜色更多。'],
+        ['★', '星星与道具', '舞台里会冒出小图标，让球碰到就能拿到：★ 加分　❄ 圆环变慢　◠ 缺口变宽　＋ 小球变大　✸ 多 5 个球　✺ 炸掉附近的彩球'],
         ['×8', '连击', '短时间内连续得分会叠加倍率，最高 ×8，右上角会显示。'],
         ['☾', '助眠模式', '点底部的月亮按钮：颜色变柔和、节奏放慢，有呼吸引导和环境音。在参数面板里设睡眠定时，时间到会自动渐暗并停止。'],
       ],
@@ -1671,7 +1848,8 @@
         ['◎', 'Break', 'The ball is trapped inside spinning rings, each with one gap. Drag left or right to turn the rings and line the gap up with the ball. When it slips through, the ring shatters. Break them all to clear the level; faster clears earn a bonus.'],
         ['●', 'Grow', 'Every wall hit makes the ball a little bigger and changes its colour. Fill the whole circle to win the round. Tap to make the ball jump; hitting the golden arc makes it grow 3× as fast.'],
         ['⁂', 'Split', 'Each bounce may split a ball in two. Tap the arena to drop in new balls (up to 100) and watch the circle fill with colour.'],
-        ['★', 'Stars & power-ups', 'Little icons appear in the arena. Touch one with a ball to collect it: ★ points  ❄ slower rings  ◠ wider gap  ＋ bigger ball  ✸ 5 extra balls'],
+        ['◉', 'Pop', 'The arena is full of coloured balls. Same-coloured balls that crash together vanish, and tapping a ball pops it along with every touching ball of its colour. Clear them all to beat the level; each new level brings more balls and more colours.'],
+        ['★', 'Stars & power-ups', 'Little icons appear in the arena. Touch one with a ball to collect it: ★ points  ❄ slower rings  ◠ wider gap  ＋ bigger ball  ✸ 5 extra balls  ✺ blast nearby balls'],
         ['×8', 'Combo', 'Score again quickly to build a multiplier, up to ×8 (shown top right).'],
         ['☾', 'Sleep mode', 'Tap the moon: softer colours, a slower pace, a breathing guide and ambient sound. Set a sleep timer in settings and everything gently fades out.'],
       ],
@@ -1682,13 +1860,14 @@
         ['◎', 'Ausbruch', 'Der Ball steckt in sich drehenden Ringen, jeder mit einer Lücke. Wische nach links oder rechts, um die Ringe zu drehen und die Lücke zum Ball zu bringen. Schlüpft er hindurch, zerspringt der Ring. Alle Ringe zerbrochen = Level geschafft; Schnelligkeit gibt Bonuspunkte.'],
         ['●', 'Wachsen', 'Bei jedem Aufprall wächst der Ball ein Stück und wechselt die Farbe. Füllt er den ganzen Kreis, ist die Runde gewonnen. Tippe, damit der Ball springt; trifft er den goldenen Bogen, wächst er dreimal so schnell.'],
         ['⁂', 'Teilen', 'Bei jedem Aufprall kann sich ein Ball teilen. Tippe in die Arena, um neue Bälle hinzuzufügen (bis zu 100), und sieh zu, wie sich der Kreis mit Farbe füllt.'],
-        ['★', 'Sterne & Extras', 'In der Arena tauchen kleine Symbole auf. Berühre sie mit einem Ball: ★ Punkte  ❄ langsamere Ringe  ◠ breitere Lücke  ＋ größerer Ball  ✸ 5 Extra-Bälle'],
+        ['◉', 'Platzen', 'Die Arena ist voller bunter Bälle. Gleichfarbige Bälle, die zusammenprallen, verschwinden; tippst du einen Ball an, platzt er mit allen berührenden Bällen seiner Farbe. Räum alle ab, um das Level zu schaffen; jedes neue Level bringt mehr Bälle und mehr Farben.'],
+        ['★', 'Sterne & Extras', 'In der Arena tauchen kleine Symbole auf. Berühre sie mit einem Ball: ★ Punkte  ❄ langsamere Ringe  ◠ breitere Lücke  ＋ größerer Ball  ✸ 5 Extra-Bälle  ✺ sprengt Bälle in der Nähe'],
         ['×8', 'Combo', 'Punkte kurz hintereinander erhöhen den Multiplikator, bis ×8 (oben rechts).'],
         ['☾', 'Schlafmodus', 'Tippe auf den Mond: sanftere Farben, ruhigeres Tempo, Atemführung und Klangteppich. Mit dem Schlaf-Timer in den Einstellungen blendet alles sanft aus.'],
       ],
     },
   };
-  const HELP_COLORS = ['#ff5fb7', '#ffd34d', '#56c8ff', '#ffd34d', '#ffb347', '#a9b8ff'];
+  const HELP_COLORS = ['#ff5fb7', '#ffd34d', '#56c8ff', '#7dffb0', '#ffd34d', '#ffb347', '#a9b8ff'];
   const helpEl = $('#help');
   let helpWasPaused = false;
 
