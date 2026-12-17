@@ -34,6 +34,7 @@
       rings: '破圈', grow: '成长', split: '分裂',
       params: '参数', defaults: '恢复默认', gravity: '重力', elasticity: '弹性', speed: '球速',
       language: '语言', sleepTimer: '睡眠定时', off: '关', ambience: '环境音',
+      howto: '怎么玩？',
       sub: '解压弹跳球 · 放松与助眠', tap: '点击开始', tip: '建议关闭静音开关以听到音效',
       hintRings: '← 拖动旋转圆环 · 甩动加速 · 吃星星 →',
       hintGrow: '点击让小球弹起 · 撞金色区域加速成长',
@@ -51,6 +52,7 @@
       rings: 'Break', grow: 'Grow', split: 'Split',
       params: 'Settings', defaults: 'Reset', gravity: 'Gravity', elasticity: 'Bounce', speed: 'Speed',
       language: 'Language', sleepTimer: 'Sleep timer', off: 'Off', ambience: 'Ambience',
+      howto: 'How to play?',
       sub: 'Bouncing Ball · Relax & Sleep', tap: 'Tap to Start', tip: 'Turn off silent mode to hear sounds',
       hintRings: '← Drag to spin rings · Flick to speed up · Grab stars →',
       hintGrow: 'Tap to bounce · Hit the gold zone to grow faster',
@@ -68,6 +70,7 @@
       rings: 'Ausbruch', grow: 'Wachsen', split: 'Teilen',
       params: 'Einstellungen', defaults: 'Zurücksetzen', gravity: 'Schwerkraft', elasticity: 'Sprungkraft', speed: 'Tempo',
       language: 'Sprache', sleepTimer: 'Schlaf-Timer', off: 'Aus', ambience: 'Klangteppich',
+      howto: 'Wie spielt man?',
       sub: 'Hüpfende Bälle · Entspannen & Einschlafen', tap: 'Tippen zum Starten', tip: 'Stummmodus ausschalten, um Töne zu hören',
       hintRings: '← Ziehen dreht die Ringe · Wischen beschleunigt · Sterne sammeln →',
       hintGrow: 'Tippen lässt den Ball springen · Goldene Zone = schneller wachsen',
@@ -149,12 +152,74 @@
     arenaGrad: null,
     sleepGrad: null,
     clock: 0,
+    waves: [],
+    shards: [],
+    dust: [],
+    shake: 0,
+    flash: 0,
+    flashHue: 0,
+    hold: 0,
   };
 
   // 颜色：助眠模式下统一映射为低饱和、偏冷的蓝紫色调
   function col(h, s, l, a = 1) {
     if (state.sleep) { h = 205 + hmod(h) * 0.22; s *= 0.5; l *= 0.8; }
     return `hsla(${hmod(h) | 0},${s | 0}%,${l | 0}%,${a})`;
+  }
+
+  const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+  const reduceMotion = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  // 预渲染的辉光贴图（按色相缓存），用 drawImage 叠加，比实时渐变快得多
+  const glowCache = new Map();
+  function glowSprite(hue) {
+    const h = (Math.round(hmod(hue) / 10) * 10) % 360;
+    const key = (state.sleep ? 's' : 'n') + h;
+    let c = glowCache.get(key);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, col(h, 100, 92, 1));
+      gr.addColorStop(0.18, col(h, 100, 70, 0.85));
+      gr.addColorStop(0.45, col(h, 100, 55, 0.28));
+      gr.addColorStop(1, col(h, 100, 50, 0));
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+      glowCache.set(key, c);
+    }
+    return c;
+  }
+  function glow(x, y, rad, hue, a) {
+    if (a <= 0.01 || rad <= 0.5) return;
+    ctx.globalAlpha = Math.min(1, a);
+    ctx.drawImage(glowSprite(hue), x - rad, y - rad, rad * 2, rad * 2);
+    ctx.globalAlpha = 1;
+  }
+
+  // 背景：星云底图（尺寸变化或切换助眠时重绘一次）
+  const bgCanvas = document.createElement('canvas');
+  const bgx = bgCanvas.getContext('2d');
+  function paintBackground() {
+    const { W, H } = state;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    bgCanvas.width = Math.max(1, Math.round(W * dpr));
+    bgCanvas.height = Math.max(1, Math.round(H * dpr));
+    bgx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgx.fillStyle = '#000';
+    bgx.fillRect(0, 0, W, H);
+    const blobs = state.sleep
+      ? [[0.2, 0.15, 230, 0.12], [0.85, 0.8, 255, 0.1], [0.5, 0.5, 215, 0.06]]
+      : [[0.12, 0.08, 305, 0.2], [0.92, 0.88, 195, 0.18], [0.88, 0.12, 260, 0.14], [0.1, 0.9, 170, 0.1]];
+    for (const [fx, fy, h, a] of blobs) {
+      const x = fx * W, y = fy * H, r = Math.max(W, H) * 0.65;
+      const g = bgx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `hsla(${h},85%,${state.sleep ? 32 : 45}%,${a})`);
+      g.addColorStop(1, 'hsla(0,0%,0%,0)');
+      bgx.fillStyle = g;
+      bgx.fillRect(0, 0, W, H);
+    }
   }
 
   /* ====================================================================
@@ -391,7 +456,7 @@
    * 世界构建
    * ==================================================================== */
   function makeBall(x, y, vx, vy, r, hue) {
-    return { x, y, vx, vy, r, hue, trail: [], dead: false };
+    return { x, y, vx, vy, r, hue, trail: [], dead: false, born: 0, sq: 0, sqv: 0, sqA: 0, wob: 0 };
   }
 
   function randomVel(scale = 1) {
@@ -426,6 +491,7 @@
         gap: Math.max(baseGap, (ballR * 3.2) / r),
         hue: hmod(180 + i * (300 / n)),
         t: rand(0, 10),
+        intro: 0, introT: -i * 0.07 - 0.1,   // 关卡开始时圆环依次弹入
         broken: false, fade: 0, flash: 0,
       });
     }
@@ -437,6 +503,7 @@
       balls: [], rings: [], stars: [], particles: [], hits: [], ripples: [], floats: [], fw: [],
       transition: 0, onEnd: null, playerSpin: 0, slowT: 0, levelTime: 0, zone: null,
       starTimer: rand(2.5, 4), combo: 0, comboTimer: 0,
+      waves: [], shards: [], shake: 0, flash: 0, hold: 0.55,
     });
     if (resetProgress) state.milestone = 0;
     const { cx, cy, R } = state;
@@ -575,8 +642,17 @@
     if (state.hits.length > 60) state.hits.shift();
     state.hits.push({ a, rad, hue, life: 1 });
     const nSpark = state.sleep ? 2 : state.balls.length > 30 ? 2 : 7;
-    sparks(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, a, hue, nSpark);
-    Sound.hit(clamp(vn / (R * 2.2), 0, 1));
+    const px = cx + Math.cos(a) * rad, py = cy + Math.sin(a) * rad;
+    const str = clamp(vn / (R * 2.2), 0, 1);
+    sparks(px, py, a, hue, nSpark);
+    Sound.hit(str);
+    // 果冻挤压 + 冲击波 + 轻微震屏
+    b.sq = 0.1 + 0.25 * str;
+    b.sqv = 0;
+    b.sqA = a;
+    b.wob = Math.max(b.wob, 0.03 + 0.05 * str);
+    if (str > 0.3 && state.balls.length < 12) addWave(px, py, b.r * 0.6, b.r * 3.5, hue, 0.45, 2.5);
+    if (str > 0.55 && state.balls.length < 4) doShake(2.5 * str);
 
     if (state.mode === 'grow') grow(b, ring ? null : a);
     else if (state.mode === 'split') split(b);
@@ -610,6 +686,9 @@
     if (b.r < R * 0.955 || state.transition) return;
     b.dead = true;
     burst(state.cx, state.cy, b.hue, 0, b.r);
+    addWave(state.cx, state.cy, b.r * 0.9, R * 1.5, b.hue, 1.1, 8);
+    doFlash(b.hue, 1);
+    doShake(12);
     scheduleFireworks(state.sleep ? 2 : 6);
     Sound.fanfare();
     toast(t('filled') + (state.sleep ? '' : ' 🎆'), 2000);
@@ -646,10 +725,14 @@
   function breakRing(ring) {
     const { cx, cy, R } = state;
     ring.broken = true;
-    ring.fade = 1;
+    ring.fade = 0;
+    shatterRing(ring);
+    addWave(cx, cy, ring.r, ring.r * 1.25, ring.hue, 0.6, ring.w * 2);
+    doShake(4);
+    doFlash(ring.hue, 0.25);
     const a = Math.atan2(state.balls[0] ? state.balls[0].y - cy : -1, state.balls[0] ? state.balls[0].x - cx : 0);
     addScore(10 * state.level, cx + Math.cos(a) * ring.r, cy + Math.sin(a) * ring.r, ring.hue);
-    const n = state.sleep ? 20 : 44;
+    const n = state.sleep ? 10 : 24;
     for (let i = 0; i < n; i++) {
       const th = rand(0, TAU);
       const s = rand(R * 0.1, R * 0.6) * (state.sleep ? 0.5 : 1);
@@ -671,6 +754,9 @@
       toast(t('levelClear', state.level) + (bonus > 0 ? '\n' + t('timeBonus', bonus) : ''), 1700);
       Sound.fanfare();
       scheduleFireworks(state.sleep ? 1 : 3);
+      doFlash(ring.hue, 0.8);
+      doShake(8);
+      addWave(cx, cy, R * 0.15, R * 1.15, ring.hue, 0.9, 6);
       state.transition = 2.1;
       state.onEnd = () => { state.level++; startMode(false); };
     }
@@ -709,6 +795,7 @@
     const { R } = state;
     const hue = STAR_HUE[s.type];
     burst(s.x, s.y, hue, 18);
+    addWave(s.x, s.y, s.r, s.r * 5, hue, 0.5, 3);
     Sound.chime();
     switch (s.type) {
       case 'star':
@@ -773,6 +860,29 @@
     state.particles.push(p);
   }
 
+  function addWave(x, y, r0, r1, hue, max = 0.6, w = 3) {
+    if (state.waves.length > 40) state.waves.shift();
+    state.waves.push({ x, y, r0, r1, hue, max, w, t: 0 });
+  }
+
+  function doShake(a) { if (!state.sleep && !reduceMotion) state.shake = Math.max(state.shake, a); }
+  function doFlash(hue, a) { if (!state.sleep) { state.flash = Math.max(state.flash, a); state.flashHue = hue; } }
+
+  // 圆环碎裂成弧形碎片，向外飞散并旋转
+  function shatterRing(ring) {
+    const n = state.sleep ? 8 : 14;
+    const a0 = ring.rot + ring.gap, span = (TAU - ring.gap) / n;
+    const k = state.sleep ? 0.4 : 1;
+    for (let i = 0; i < n; i++) {
+      const s0 = a0 + i * span;
+      state.shards.push({
+        a0: s0, a1: s0 + span * 0.86, r: ring.r, w: ring.w, hue: ring.hue,
+        d: 0, v: rand(0.25, 0.7) * state.R * k, fall: 0, fv: 0,
+        rot: 0, rv: rand(-4, 4) * k, life: 1,
+      });
+    }
+  }
+
   function sparks(x, y, a, hue, n) {
     const R = state.R;
     for (let i = 0; i < n; i++) {
@@ -807,6 +917,7 @@
       const s = rand(R * 0.25, R * 0.75) * k;
       addParticle({ x, y, vx: Math.cos(th) * s, vy: Math.sin(th) * s, life: rand(1, 1.6) * (state.sleep ? 1.5 : 1), max: 2.4, hue: hmod(hue + rand(-25, 25)), size: rand(1.8, 3.2), g: state.sleep ? 0.1 : 0.35, drag: 0.985 });
     }
+    addWave(x, y, 2, R * 0.25, hue, 0.6, 2);
     if (!state.sleep) Sound.tone(84 + Math.floor(rand(0, 5)) * 2, 0.35, 0, 0.6);
   }
 
@@ -836,6 +947,8 @@
       const mul = (state.slowT > 0 ? 0.3 : 1) * (state.sleep ? 0.5 : 1);
       for (const r of state.rings) {
         r.t += dt;
+        r.introT += dt;
+        r.intro = r.introT <= 0 ? 0 : easeOutBack(clamp(r.introT / 0.55, 0, 1));
         let spin = r.spin;
         if (r.kind === 'flip') spin *= Math.cos(r.t * 0.9);
         else if (r.kind === 'wave') spin *= 1 + 0.9 * Math.sin(r.t * 1.7);
@@ -846,9 +959,13 @@
     }
     if (state.zone) state.zone.t += dt;
 
-    const sub = timeScale > 1.3 ? 8 : SUBSTEPS;
-    const h = sdt / sub;
-    for (let s = 0; s < sub; s++) step(h);
+    if (state.hold > 0) {
+      state.hold -= dt; // 开局短暂停顿，等小球和圆环入场动画
+    } else {
+      const sub = timeScale > 1.3 ? 8 : SUBSTEPS;
+      const h = sdt / sub;
+      for (let s = 0; s < sub; s++) step(h);
+    }
 
     updateStars(sdt);
 
@@ -858,6 +975,13 @@
     for (const b of balls) {
       b.trail.push({ x: b.x, y: b.y });
       while (b.trail.length > tl) b.trail.shift();
+      if (b.born < 1) b.born = Math.min(1, b.born + dt * 3.5);
+      if (b.sq !== 0 || b.sqv !== 0) { // 阻尼弹簧 → 果冻回弹
+        b.sqv += (-650 * b.sq - 14 * b.sqv) * dt;
+        b.sq += b.sqv * dt;
+        if (Math.abs(b.sq) < 0.003 && Math.abs(b.sqv) < 0.05) { b.sq = 0; b.sqv = 0; }
+      }
+      b.wob *= Math.exp(-2.5 * dt);
     }
     if (balls.some((b) => b.dead)) state.balls = balls.filter((b) => !b.dead);
 
@@ -883,6 +1007,20 @@
     for (const f of state.floats) { f.life -= dt * 1.2; f.y -= state.R * 0.15 * dt; }
     state.floats = state.floats.filter((f) => f.life > 0);
 
+    for (const wv of state.waves) wv.t += dt;
+    state.waves = state.waves.filter((wv) => wv.t < wv.max);
+    const sg = state.R * 0.4;
+    for (const s of state.shards) {
+      s.d += s.v * dt;
+      s.v *= Math.exp(-2.5 * dt);
+      s.fv += sg * dt;
+      s.fall += s.fv * dt;
+      s.rot += s.rv * dt;
+      s.life -= dt * (state.sleep ? 0.7 : 1.1);
+    }
+    state.shards = state.shards.filter((s) => s.life > 0);
+    for (const d of state.dust) d.a += d.sp * dt;
+
     for (const f of state.fw) {
       f.t -= dt;
       if (f.t <= 0) firework(f.x, f.y, f.hue);
@@ -906,6 +1044,8 @@
   let breathPhase = '';
   function realtime(dt) {
     state.clock += dt;
+    state.shake *= Math.exp(-10 * dt);
+    state.flash = Math.max(0, state.flash - dt * 2.2);
     state.breathT = (state.breathT + dt) % (BREATH_IN + BREATH_OUT);
     const ph = state.breathT < BREATH_IN ? 'inhale' : 'exhale';
     if (ph !== breathPhase) { breathPhase = ph; breathEl.textContent = t(ph); }
@@ -928,21 +1068,22 @@
   /* ====================================================================
    * 渲染
    * ==================================================================== */
-  function drawRing(r) {
+  function drawRing(r, active) {
     const { cx, cy } = state;
-    let alpha = 1, rad = r.r;
+    if (r.intro <= 0) return;
+    let alpha = clamp(r.introT / 0.3, 0, 1), rad = r.r * r.intro;
     if (r.broken) {
       if (r.fade <= 0) return;
-      alpha = r.fade;
+      alpha *= r.fade;
       rad = r.r * (1 + (1 - r.fade) * 0.12);
     }
     const a0 = r.rot + r.gap, a1 = r.rot + TAU;
     const glowW = r.kind === 'wave' ? r.w * (3.4 + Math.sin(r.t * 1.7) * 1.5) : r.w * 3.4;
     ctx.lineCap = 'round';
-    ctx.strokeStyle = col(r.hue, 100, 60, 0.2 * alpha + r.flash * 0.35);
+    ctx.strokeStyle = col(r.hue, 100, 60, (active ? 0.3 + 0.12 * Math.sin(state.clock * 5) : 0.12) * alpha + r.flash * 0.35);
     ctx.lineWidth = glowW;
     ctx.beginPath(); ctx.arc(cx, cy, rad, a0, a1); ctx.stroke();
-    ctx.strokeStyle = col(r.hue, 100, 68 + r.flash * 22, alpha);
+    ctx.strokeStyle = col(r.hue, 100, 68 + r.flash * 22, alpha * (active ? 1 : 0.6));
     ctx.lineWidth = r.w;
     ctx.beginPath(); ctx.arc(cx, cy, rad, a0, a1); ctx.stroke();
     if (r.kind === 'flip') { // 双线标记“往返摆动”环
@@ -950,6 +1091,53 @@
       ctx.strokeStyle = col(r.hue, 100, 75, alpha * 0.7);
       ctx.beginPath(); ctx.arc(cx, cy, rad - r.w * 1.6, a0 + 0.05, a1 - 0.05); ctx.stroke();
     }
+    // 当前要突破的圆环：缺口两端发光，提示“出口”
+    if (active && !r.broken) {
+      for (const ea of [a0, a1]) glow(cx + Math.cos(ea) * rad, cy + Math.sin(ea) * rad, r.w * 4.5, r.hue, 0.9 * alpha);
+    }
+  }
+
+  // 霓虹球体：果冻挤压 + 大球表面波动 + 高光
+  function drawBall(b) {
+    const r = b.r * (b.born < 1 ? Math.max(0, easeOutBack(b.born)) : 1);
+    if (r <= 0.3) return;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.sqA);
+    const sq = clamp(b.sq, -0.35, 0.35);
+    ctx.scale(1 - sq, 1 + sq * 0.7);
+    const ca = Math.cos(-b.sqA), sa = Math.sin(-b.sqA);
+    const lx = (-0.35 * ca + 0.35 * sa) * r, ly = (-0.35 * sa - 0.35 * ca) * r; // 世界坐标左上方的高光
+    const g = ctx.createRadialGradient(lx, ly, r * 0.05, 0, 0, r);
+    g.addColorStop(0, col(b.hue + 30, 100, 92));
+    g.addColorStop(0.45, col(b.hue, 100, 62));
+    g.addColorStop(1, col(b.hue - 35, 100, 38));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    if (r > 14 && b.wob > 0.003) {
+      const N = 44, tt = state.clock;
+      for (let i = 0; i <= N; i++) {
+        const th = (i / N) * TAU;
+        const rr = r * (1 + b.wob * Math.sin(5 * th + tt * 9) + b.wob * 0.5 * Math.sin(3 * th - tt * 6));
+        ctx.lineTo(Math.cos(th) * rr, Math.sin(th) * rr);
+      }
+      ctx.closePath();
+    } else {
+      ctx.arc(0, 0, r, 0, TAU);
+    }
+    ctx.fill();
+    if (r > 6) {
+      ctx.strokeStyle = col(b.hue + 60, 100, 85, 0.35);
+      ctx.lineWidth = Math.max(1, r * 0.06);
+      ctx.stroke();
+    }
+    if (r > 4) {
+      ctx.fillStyle = `rgba(255,255,255,${state.sleep ? 0.25 : 0.55})`;
+      ctx.beginPath();
+      ctx.ellipse(lx * 0.85, ly * 0.85, r * 0.22, r * 0.12, Math.atan2(ly, lx) + Math.PI / 2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   function drawStar(s) {
@@ -999,17 +1187,44 @@
   function render() {
     const { W, H, cx, cy, R } = state;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(bgCanvas, 0, 0, W, H);
 
-    // 舞台底色 + 边框（助眠模式下随呼吸起伏）
+    // 缓慢旋转、闪烁的星尘
+    for (const d of state.dust) {
+      const x = cx + Math.cos(d.a) * d.d, y = cy + Math.sin(d.a) * d.d;
+      const tw = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(state.clock * d.tw + d.ph));
+      ctx.fillStyle = `rgba(210,215,255,${tw * d.al})`;
+      ctx.fillRect(x, y, d.s, d.s);
+    }
+
+    ctx.save();
+    if (state.shake > 0.3) ctx.translate(rand(-1, 1) * state.shake, rand(-1, 1) * state.shake);
+
+    // 舞台底色
     ctx.fillStyle = state.sleep ? state.sleepGrad : state.arenaGrad;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.stroke();
 
     ctx.globalCompositeOperation = 'lighter';
+
+    // 旋转的彩虹霓虹边框（连击越高越亮）
+    const comboBoost = state.sleep ? 0 : Math.min(state.combo, 8) / 8;
+    let rim;
+    if (ctx.createConicGradient) {
+      rim = ctx.createConicGradient(state.clock * 0.35, cx, cy);
+      const hs = state.sleep ? [220, 250, 205, 240, 220] : [320, 260, 200, 170, 280, 320];
+      hs.forEach((h, i) => rim.addColorStop(i / (hs.length - 1), col(h, 100, 60, 1)));
+    } else {
+      rim = col(260, 100, 60, 1);
+    }
+    ctx.strokeStyle = rim;
+    ctx.globalAlpha = (state.sleep ? 0.1 : 0.16) + comboBoost * 0.3;
+    ctx.lineWidth = 12 + comboBoost * 12;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    ctx.globalAlpha = state.sleep ? 0.4 : 0.75;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
     if (state.sleep) {
       const bv = breathValue();
       ctx.strokeStyle = `rgba(140,160,255,${0.05 + 0.16 * bv})`;
@@ -1026,7 +1241,7 @@
       ctx.strokeStyle = col(48, 100, 60, 0.25 * pulse * pop);
       ctx.lineWidth = 16;
       ctx.beginPath(); ctx.arc(cx, cy, R, z.a - z.span / 2, z.a + z.span / 2); ctx.stroke();
-      ctx.strokeStyle = col(48, 100, 70, 0.9 * pop);
+      ctx.strokeStyle = col(44, 100, 56, 0.95 * pop);
       ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(cx, cy, R, z.a - z.span / 2, z.a + z.span / 2); ctx.stroke();
     }
@@ -1039,7 +1254,34 @@
       ctx.beginPath(); ctx.arc(cx, cy, ht.rad, ht.a - span, ht.a + span); ctx.stroke();
     }
 
-    for (const r of state.rings) drawRing(r);
+    const activeRing = state.rings.find((r) => !r.broken);
+    for (const r of state.rings) drawRing(r, r === activeRing);
+
+    // 圆环碎片
+    ctx.lineCap = 'round';
+    for (const s of state.shards) {
+      const mid = (s.a0 + s.a1) / 2;
+      const mx = cx + Math.cos(mid) * s.r, my = cy + Math.sin(mid) * s.r;
+      ctx.save();
+      ctx.translate(mx + Math.cos(mid) * s.d, my + Math.sin(mid) * s.d + s.fall);
+      ctx.rotate(s.rot);
+      ctx.translate(-mx, -my);
+      ctx.strokeStyle = col(s.hue, 100, 60, 0.3 * s.life);
+      ctx.lineWidth = s.w * 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, s.r, s.a0, s.a1); ctx.stroke();
+      ctx.strokeStyle = col(s.hue, 100, 82, s.life);
+      ctx.lineWidth = s.w;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 冲击波
+    for (const wv of state.waves) {
+      const k = wv.t / wv.max, e = 1 - Math.pow(1 - k, 3);
+      ctx.strokeStyle = col(wv.hue, 100, 70, (1 - k) * (state.sleep ? 0.35 : 0.85));
+      ctx.lineWidth = wv.w * (1 - k) + 0.5;
+      ctx.beginPath(); ctx.arc(wv.x, wv.y, wv.r0 + (wv.r1 - wv.r0) * e, 0, TAU); ctx.stroke();
+    }
 
     for (const rp of state.ripples) {
       ctx.strokeStyle = `rgba(255,255,255,${rp.life * 0.5})`;
@@ -1047,36 +1289,35 @@
       ctx.beginPath(); ctx.arc(rp.x, rp.y, (1 - rp.life) * R * 0.18 + 4, 0, TAU); ctx.stroke();
     }
 
+    // 发光拖尾 + 球体辉光
+    const many = state.balls.length > 40;
     for (const b of state.balls) {
       const tr = b.trail, n = tr.length;
       for (let i = 0; i < n - 1; i++) {
         const k = (i + 1) / n;
-        ctx.fillStyle = col(b.hue, 100, 60, k * 0.28);
-        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, b.r * (0.35 + 0.65 * k), 0, TAU); ctx.fill();
+        glow(tr[i].x, tr[i].y, b.r * (0.7 + 1.1 * k), b.hue, k * (many ? 0.25 : 0.42) * b.born);
       }
-      ctx.fillStyle = col(b.hue, 100, 60, 0.18);
-      ctx.beginPath(); ctx.arc(b.x, b.y, b.r + Math.min(b.r * 0.9, R * 0.08), 0, TAU); ctx.fill();
+      glow(b.x, b.y, b.r + Math.min(b.r * 1.6, R * 0.18), b.hue, (state.sleep ? 0.45 : 0.85) * b.born);
     }
 
+    // 粒子：辉光点 + 速度拖影
+    ctx.lineCap = 'round';
     for (const p of state.particles) {
-      ctx.fillStyle = col(p.hue, 100, 65, clamp(p.life / p.max, 0, 1));
-      const s = p.size;
-      ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+      const a = clamp(p.life / p.max, 0, 1);
+      glow(p.x, p.y, p.size * 3.2, p.hue, a);
+      const sp = Math.abs(p.vx) + Math.abs(p.vy);
+      if (sp > R * 0.4) {
+        ctx.strokeStyle = col(p.hue, 100, 80, a);
+        ctx.lineWidth = p.size * 0.7;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03); ctx.stroke();
+      }
     }
 
     ctx.globalCompositeOperation = 'source-over';
 
     for (const s of state.stars) drawStar(s);
 
-    for (const b of state.balls) {
-      const r = b.r;
-      const g = ctx.createRadialGradient(b.x - r * 0.35, b.y - r * 0.35, r * 0.05, b.x, b.y, r);
-      g.addColorStop(0, col(b.hue + 30, 100, 90));
-      g.addColorStop(0.45, col(b.hue, 100, 62));
-      g.addColorStop(1, col(b.hue - 35, 100, 40));
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
-    }
+    for (const b of state.balls) drawBall(b);
 
     // 飘字
     if (state.floats.length) {
@@ -1084,10 +1325,28 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const f of state.floats) {
-        ctx.fillStyle = col(f.hue, 100, 75, clamp(f.life, 0, 1));
-        ctx.fillText(f.text, f.x, f.y);
+        const pop = 1 + 0.6 * Math.max(0, (f.life - 0.82) / 0.18); // 出现时弹一下
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.scale(pop, pop);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = col(f.hue, 100, 60, clamp(f.life, 0, 1) * 0.5);
+        ctx.fillText(f.text, 0, 1.5);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = col(f.hue, 100, 82, clamp(f.life, 0, 1));
+        ctx.fillText(f.text, 0, 0);
+        ctx.restore();
       }
     }
+
+    // 全屏闪光
+    if (state.flash > 0.01) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = col(state.flashHue, 100, 60, state.flash * 0.3);
+      ctx.fillRect(-20, -20, W + 40, H + 40);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.restore();
 
     // 睡眠定时最后一分钟：画面渐暗
     if (state.sleepEnd && Sound.fade < 1) {
@@ -1121,6 +1380,8 @@
       state.particles = [];
       state.ripples = [];
       state.floats = [];
+      state.waves = [];
+      state.shards = [];
     }
     Object.assign(state, { W, H, cx, cy, R });
 
@@ -1133,6 +1394,12 @@
     sg.addColorStop(0, 'rgba(30,40,80,0.14)');
     sg.addColorStop(1, 'rgba(50,50,100,0.10)');
     state.sleepGrad = sg;
+    const far = Math.hypot(W, H) * 0.55;
+    state.dust = Array.from({ length: 70 }, () => ({
+      a: rand(0, TAU), d: Math.sqrt(Math.random()) * far, s: rand(0.6, 1.8),
+      tw: rand(0.5, 2.5), ph: rand(0, TAU), al: rand(0.25, 0.8), sp: rand(0.004, 0.015),
+    }));
+    paintBackground();
     render();
   }
 
@@ -1144,14 +1411,28 @@
   function updateHUD() {
     const vals = { score: state.score, best: state.best[state.mode], balls: state.balls.length, level: state.level };
     for (const k in vals) {
-      if (hudLast[k] !== vals[k]) { hudLast[k] = vals[k]; hudEls[k].textContent = vals[k]; }
+      if (hudLast[k] !== vals[k]) {
+        hudLast[k] = vals[k];
+        hudEls[k].textContent = vals[k];
+        if (k === 'score' && vals[k] > 0) {
+          const now = performance.now();
+          if (now - lastBump > 180) {
+            lastBump = now;
+            const el = hudEls.score;
+            el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+          }
+        }
+      }
     }
   }
+  let lastBump = 0;
 
   const toastEl = $('#toast');
   let toastTimer = 0;
   function toast(text, ms = 1400) {
     toastEl.textContent = text;
+    toastEl.classList.remove('show');
+    void toastEl.offsetWidth; // 重新触发入场动画
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
     if (ms > 0) toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
@@ -1190,6 +1471,7 @@
     document.body.classList.toggle('sleep', on);
     $('#btn-sleep').classList.toggle('on', on);
     breathPhase = '';
+    if (state.W) paintBackground();
     if (on && state.balls.length > MAX_BALLS_SLEEP) state.balls.splice(0, state.balls.length - MAX_BALLS_SLEEP);
     Sound.applyMix();
     Sound.syncAmbient();
@@ -1276,7 +1558,7 @@
   /* ---------- 舞台触控：拖动/甩动/点击 ---------- */
   let ptr = null;
   stage.addEventListener('pointerdown', (e) => {
-    if (!state.started) return;
+    if (!state.started || e.target.closest('button')) return;
     Sound.ensure();
     if (drawer.classList.contains('open')) $('#btn-settings').click();
     try { stage.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1347,7 +1629,7 @@
   /* ---------- 防误触 ---------- */
   document.addEventListener('touchmove', (e) => {
     const tg = e.target;
-    if (!(tg && tg.closest && tg.closest('input[type=range]'))) e.preventDefault();
+    if (!(tg && tg.closest && tg.closest('input[type=range], .help-body'))) e.preventDefault();
   }, { passive: false });
   ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) =>
     document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
@@ -1367,7 +1649,91 @@
     startEl.classList.add('hide');
     setTimeout(() => startEl.remove(), 600);
     startMode(true);
+    if (!store.get('seenHelp', false)) setTimeout(openHelp, 700); // 第一次玩自动弹出玩法说明
   }
+
+  /* ---------- 玩法说明 ---------- */
+  const HELP = {
+    zh: {
+      title: '怎么玩', close: '知道了',
+      items: [
+        ['◎', '破圈', '小球被关在一层层旋转的圆环里，每层都有一个缺口。左右拖动屏幕转动圆环，把缺口转到小球前面，小球穿过缺口，这层圆环就碎了。全部打碎就过关，越快过关奖励越多。'],
+        ['●', '成长', '小球每撞一次墙就变大一点、换个颜色，填满整个圆就过关。点击屏幕让小球往上弹；撞到边上的金色弧线，会一下子长大三倍。'],
+        ['⁂', '分裂', '小球撞墙时有机会一分为二。点击舞台可以放进新球（最多 100 个），看着画面被彩球填满就好，很解压。'],
+        ['★', '星星与道具', '舞台里会冒出小图标，让球碰到就能拿到：★ 加分　❄ 圆环变慢　◠ 缺口变宽　＋ 小球变大　✸ 多 5 个球'],
+        ['×8', '连击', '短时间内连续得分会叠加倍率，最高 ×8，右上角会显示。'],
+        ['☾', '助眠模式', '点底部的月亮按钮：颜色变柔和、节奏放慢，有呼吸引导和环境音。在参数面板里设睡眠定时，时间到会自动渐暗并停止。'],
+      ],
+    },
+    en: {
+      title: 'How to play', close: 'Got it',
+      items: [
+        ['◎', 'Break', 'The ball is trapped inside spinning rings, each with one gap. Drag left or right to turn the rings and line the gap up with the ball. When it slips through, the ring shatters. Break them all to clear the level; faster clears earn a bonus.'],
+        ['●', 'Grow', 'Every wall hit makes the ball a little bigger and changes its colour. Fill the whole circle to win the round. Tap to make the ball jump; hitting the golden arc makes it grow 3× as fast.'],
+        ['⁂', 'Split', 'Each bounce may split a ball in two. Tap the arena to drop in new balls (up to 100) and watch the circle fill with colour.'],
+        ['★', 'Stars & power-ups', 'Little icons appear in the arena. Touch one with a ball to collect it: ★ points  ❄ slower rings  ◠ wider gap  ＋ bigger ball  ✸ 5 extra balls'],
+        ['×8', 'Combo', 'Score again quickly to build a multiplier, up to ×8 (shown top right).'],
+        ['☾', 'Sleep mode', 'Tap the moon: softer colours, a slower pace, a breathing guide and ambient sound. Set a sleep timer in settings and everything gently fades out.'],
+      ],
+    },
+    de: {
+      title: 'So geht’s', close: 'Verstanden',
+      items: [
+        ['◎', 'Ausbruch', 'Der Ball steckt in sich drehenden Ringen, jeder mit einer Lücke. Wische nach links oder rechts, um die Ringe zu drehen und die Lücke zum Ball zu bringen. Schlüpft er hindurch, zerspringt der Ring. Alle Ringe zerbrochen = Level geschafft; Schnelligkeit gibt Bonuspunkte.'],
+        ['●', 'Wachsen', 'Bei jedem Aufprall wächst der Ball ein Stück und wechselt die Farbe. Füllt er den ganzen Kreis, ist die Runde gewonnen. Tippe, damit der Ball springt; trifft er den goldenen Bogen, wächst er dreimal so schnell.'],
+        ['⁂', 'Teilen', 'Bei jedem Aufprall kann sich ein Ball teilen. Tippe in die Arena, um neue Bälle hinzuzufügen (bis zu 100), und sieh zu, wie sich der Kreis mit Farbe füllt.'],
+        ['★', 'Sterne & Extras', 'In der Arena tauchen kleine Symbole auf. Berühre sie mit einem Ball: ★ Punkte  ❄ langsamere Ringe  ◠ breitere Lücke  ＋ größerer Ball  ✸ 5 Extra-Bälle'],
+        ['×8', 'Combo', 'Punkte kurz hintereinander erhöhen den Multiplikator, bis ×8 (oben rechts).'],
+        ['☾', 'Schlafmodus', 'Tippe auf den Mond: sanftere Farben, ruhigeres Tempo, Atemführung und Klangteppich. Mit dem Schlaf-Timer in den Einstellungen blendet alles sanft aus.'],
+      ],
+    },
+  };
+  const HELP_COLORS = ['#ff5fb7', '#ffd34d', '#56c8ff', '#ffd34d', '#ffb347', '#a9b8ff'];
+  const helpEl = $('#help');
+  let helpWasPaused = false;
+
+  function openHelp() {
+    const h = HELP[lang] || HELP.en;
+    $('#help-title').textContent = h.title;
+    $('#help-close').textContent = h.close;
+    const body = $('#help-body');
+    body.textContent = '';
+    h.items.forEach(([ico, name, text], i) => {
+      const it = document.createElement('div');
+      it.className = 'help-item';
+      const ic = document.createElement('div');
+      ic.className = 'help-ico';
+      ic.textContent = ico;
+      ic.style.color = HELP_COLORS[i];
+      const tx = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.textContent = name;
+      const p = document.createElement('p');
+      p.textContent = text;
+      tx.append(h3, p);
+      it.append(ic, tx);
+      body.append(it);
+    });
+    body.scrollTop = 0;
+    helpWasPaused = state.paused;
+    if (state.started && !state.paused) setPaused(true, true);
+    helpEl.classList.add('show');
+    helpEl.setAttribute('aria-hidden', 'false');
+    store.set('seenHelp', true);
+  }
+
+  function closeHelp() {
+    helpEl.classList.remove('show');
+    helpEl.setAttribute('aria-hidden', 'true');
+    if (state.started && !helpWasPaused) setPaused(false);
+  }
+
+  $('#help-close').addEventListener('click', closeHelp);
+  helpEl.addEventListener('click', (e) => { if (e.target === helpEl) closeHelp(); });
+  $('#btn-help').addEventListener('click', openHelp);
+  const howtoBtn = $('#btn-howto');
+  howtoBtn.addEventListener('click', (e) => { e.stopPropagation(); Sound.unlock(); openHelp(); });
+  howtoBtn.addEventListener('touchend', (e) => e.stopPropagation());
   startEl.addEventListener('touchstart', () => Sound.unlock(), { passive: true });
   startEl.addEventListener('touchend', begin);
   startEl.addEventListener('click', begin);

@@ -27,6 +27,7 @@
     <!-- 中间物理舞台 -->
     <main id="stage">
       <canvas id="c"></canvas>
+      <button id="btn-help" class="help-btn" aria-label="help">?</button>
       <div id="combo"></div>
       <div id="breath"></div>
       <div id="toast"></div>
@@ -116,11 +117,21 @@
     <h1>Bounce</h1>
     <p class="sub" data-i18n="sub"></p>
     <div class="tap" data-i18n="tap"></div>
+    <button id="btn-howto" class="howto" data-i18n="howto"></button>
     <p class="tip" data-i18n="tip"></p>
     <div class="seg lang-seg overlay-lang">
       <button data-lang="zh">中文</button>
       <button data-lang="en">English</button>
       <button data-lang="de">Deutsch</button>
+    </div>
+  </div>
+
+  <!-- 玩法说明 -->
+  <div id="help" class="help" aria-hidden="true">
+    <div class="help-card">
+      <h2 id="help-title"></h2>
+      <div class="help-body" id="help-body"></div>
+      <button id="help-close" class="help-close"></button>
     </div>
   </div>
 
