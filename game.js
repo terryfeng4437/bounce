@@ -34,7 +34,7 @@
       score: '得分', best: '最佳', balls: '球数', level: '关卡',
       rings: '破圈', grow: '成长', split: '分裂', pop: '消除',
       hintPop: '点击彩球连锁消除 · 同色相撞也会消失',
-      boom: '爆破！',
+      boom: '爆破！', ballCount: '球数量',
       params: '参数', defaults: '恢复默认', gravity: '重力', elasticity: '弹性', speed: '球速',
       language: '语言', sleepTimer: '睡眠定时', off: '关', ambience: '环境音',
       howto: '怎么玩？',
@@ -54,7 +54,7 @@
       score: 'SCORE', best: 'BEST', balls: 'BALLS', level: 'LEVEL',
       rings: 'Break', grow: 'Grow', split: 'Split', pop: 'Pop',
       hintPop: 'Tap a ball to chain-pop its colour · same colours that collide vanish',
-      boom: 'Boom!',
+      boom: 'Boom!', ballCount: 'Ball count',
       params: 'Settings', defaults: 'Reset', gravity: 'Gravity', elasticity: 'Bounce', speed: 'Speed',
       language: 'Language', sleepTimer: 'Sleep timer', off: 'Off', ambience: 'Ambience',
       howto: 'How to play?',
@@ -74,7 +74,7 @@
       score: 'PUNKTE', best: 'REKORD', balls: 'BÄLLE', level: 'LEVEL',
       rings: 'Ausbruch', grow: 'Wachsen', split: 'Teilen', pop: 'Platzen',
       hintPop: 'Tippe einen Ball an für eine Kettenreaktion · gleiche Farben verschwinden beim Zusammenstoß',
-      boom: 'Bumm!',
+      boom: 'Bumm!', ballCount: 'Ballanzahl',
       params: 'Einstellungen', defaults: 'Zurücksetzen', gravity: 'Schwerkraft', elasticity: 'Sprungkraft', speed: 'Tempo',
       language: 'Sprache', sleepTimer: 'Schlaf-Timer', off: 'Aus', ambience: 'Klangteppich',
       howto: 'Wie spielt man?',
@@ -117,7 +117,7 @@
   /* ====================================================================
    * 状态
    * ==================================================================== */
-  const DEFAULTS = { gravity: 1, elasticity: 1, speed: 1 };
+  const DEFAULTS = { gravity: 1, elasticity: 1, speed: 1, balls: 1 };
   const settings = { ...DEFAULTS };
 
   const state = {
@@ -495,7 +495,14 @@
     return [Math.cos(a) * s, Math.sin(a) * s];
   }
 
-  function maxBalls() { return state.sleep ? MAX_BALLS_SLEEP : MAX_BALLS; }
+  // 按“球数量”倍率换算出的球数（四舍五入，至少 1）
+  function ballMult(base, max) { return clamp(Math.round(base * settings.balls), 1, max); }
+  // 分裂模式上限：默认 100（助眠 40），随倍率变化，最多 200（助眠 80）
+  function maxBalls() {
+    return state.sleep
+      ? clamp(Math.round(MAX_BALLS_SLEEP * settings.balls), 20, 80)
+      : clamp(Math.round(MAX_BALLS * settings.balls), 50, 200);
+  }
 
   function buildRings() {
     const { R, level: L } = state;
@@ -543,16 +550,24 @@
 
     if (state.mode === 'rings') {
       buildRings();
-      const [vx] = randomVel();
-      state.balls.push(makeBall(cx, cy, vx * 0.6, -R, state.ringBallR, 320));
+      const n = ballMult(1, 5); // 球数量 ×2 → 2 个球同时闯关
+      for (let i = 0; i < n; i++) {
+        const [vx] = randomVel();
+        const off = n > 1 ? state.ringBallR * 2.5 : 0;
+        const th = (i / n) * TAU;
+        state.balls.push(makeBall(cx + Math.cos(th) * off, cy + Math.sin(th) * off, vx * 0.6, -R * rand(0.8, 1.1), state.ringBallR, hmod(320 + i * 55)));
+      }
     } else if (state.mode === 'grow') {
       state.balls.push(makeBall(cx, cy - R * 0.3, rand(-0.8, 0.8) * R, 0, R * 0.05, rand(0, 360)));
       state.zone = { a: rand(0, TAU), span: Math.max(0.38, 0.75 - 0.05 * state.level), t: 0 };
     } else if (state.mode === 'pop') {
       buildPopLevel();
     } else {
-      const [vx, vy] = randomVel();
-      state.balls.push(makeBall(cx, cy, vx, vy, R * 0.028, rand(0, 360)));
+      const n = ballMult(1, 10);
+      for (let i = 0; i < n; i++) {
+        const [vx, vy] = randomVel();
+        state.balls.push(makeBall(cx, cy, vx, vy, R * 0.028, rand(0, 360)));
+      }
     }
     if (state.started) {
       const m = state.mode;
@@ -671,7 +686,7 @@
    * ==================================================================== */
   function buildPopLevel() {
     const { cx, cy, R, level: L } = state;
-    const n = Math.min(16 + 6 * L, 60);
+    const n = clamp(Math.round(Math.min(16 + 6 * L, 60) * settings.balls), 6, 150);
     const colors = Math.min(3 + Math.floor((L - 1) / 2), POP_HUES.length);
     const r = R * clamp(0.085 - n * 0.0009, 0.042, 0.07);
     const place = (rad) => {
@@ -854,7 +869,7 @@
     // 里程碑
     const n = state.balls.length;
     const next = (state.milestone + 1) * 25;
-    if (n >= next && next <= MAX_BALLS) {
+    if (n >= next && next <= maxBalls()) {
       state.milestone++;
       if (!state.sleep) { toast(t('milestone', next), 1100); Sound.fanfare(); }
       addScore(next, state.cx, state.cy - state.R * 0.3, 280, false);
@@ -1638,7 +1653,7 @@
     $('#btn-sleep').classList.toggle('on', on);
     breathPhase = '';
     if (state.W) paintBackground();
-    if (on && state.mode === 'split' && state.balls.length > MAX_BALLS_SLEEP) state.balls.splice(0, state.balls.length - MAX_BALLS_SLEEP);
+    if (on && state.mode === 'split' && state.balls.length > maxBalls()) state.balls.splice(0, state.balls.length - maxBalls());
     Sound.applyMix();
     Sound.syncAmbient();
     if (announce) toast(t(on ? 'sleepOn' : 'sleepOff'), 1600);
@@ -1714,11 +1729,21 @@
   function syncSlider(inp) {
     const key = inp.dataset.setting;
     settings[key] = parseFloat(inp.value);
-    $(`#v-${key}`).textContent = settings[key].toFixed(2);
+    $(`#v-${key}`).textContent = key === 'balls' ? `×${settings[key]}` : settings[key].toFixed(2);
   }
-  sliders.forEach((inp) => { inp.addEventListener('input', () => syncSlider(inp)); syncSlider(inp); });
+  // 球数量变化后：重建当前关卡（保留分数和关卡数；成长模式只有一个球，不受影响）
+  function rebuildForBalls() {
+    if (state.started && state.mode !== 'grow' && !state.transition) startMode(false);
+  }
+  sliders.forEach((inp) => {
+    inp.addEventListener('input', () => syncSlider(inp));
+    if (inp.dataset.setting === 'balls') inp.addEventListener('change', rebuildForBalls);
+    syncSlider(inp);
+  });
   $('#btn-defaults').addEventListener('click', () => {
+    const changed = settings.balls !== DEFAULTS.balls;
     sliders.forEach((inp) => { inp.value = DEFAULTS[inp.dataset.setting]; syncSlider(inp); });
+    if (changed) rebuildForBalls();
   });
 
   /* ---------- 舞台触控：拖动/甩动/点击 ---------- */
@@ -1835,7 +1860,7 @@
       items: [
         ['◎', '破圈', '小球被关在一层层旋转的圆环里，每层都有一个缺口。左右拖动屏幕转动圆环，把缺口转到小球前面，小球穿过缺口，这层圆环就碎了。全部打碎就过关，越快过关奖励越多。'],
         ['●', '成长', '小球每撞一次墙就变大一点、换个颜色，填满整个圆就过关。点击屏幕让小球往上弹；撞到边上的金色弧线，会一下子长大三倍。'],
-        ['⁂', '分裂', '小球撞墙时有机会一分为二。点击舞台可以放进新球（最多 100 个），看着画面被彩球填满就好，很解压。'],
+        ['⁂', '分裂', '小球撞墙时有机会一分为二。点击舞台可以放进新球（上限默认 100 个，可在参数里调），看着画面被彩球填满就好，很解压。'],
         ['◉', '消除', '舞台里有一大堆彩球。同色的球用力撞在一起会一起消失；点一个球，它和挨着的同色球会连锁爆掉。把彩球全部清空就通关，下一关球更多、颜色更多。'],
         ['★', '星星与道具', '舞台里会冒出小图标，让球碰到就能拿到：★ 加分　❄ 圆环变慢　◠ 缺口变宽　＋ 小球变大　✸ 多 5 个球　✺ 炸掉附近的彩球'],
         ['×8', '连击', '短时间内连续得分会叠加倍率，最高 ×8，右上角会显示。'],
@@ -1847,7 +1872,7 @@
       items: [
         ['◎', 'Break', 'The ball is trapped inside spinning rings, each with one gap. Drag left or right to turn the rings and line the gap up with the ball. When it slips through, the ring shatters. Break them all to clear the level; faster clears earn a bonus.'],
         ['●', 'Grow', 'Every wall hit makes the ball a little bigger and changes its colour. Fill the whole circle to win the round. Tap to make the ball jump; hitting the golden arc makes it grow 3× as fast.'],
-        ['⁂', 'Split', 'Each bounce may split a ball in two. Tap the arena to drop in new balls (up to 100) and watch the circle fill with colour.'],
+        ['⁂', 'Split', 'Each bounce may split a ball in two. Tap the arena to drop in new balls (100 by default, adjustable in settings) and watch the circle fill with colour.'],
         ['◉', 'Pop', 'The arena is full of coloured balls. Same-coloured balls that crash together vanish, and tapping a ball pops it along with every touching ball of its colour. Clear them all to beat the level; each new level brings more balls and more colours.'],
         ['★', 'Stars & power-ups', 'Little icons appear in the arena. Touch one with a ball to collect it: ★ points  ❄ slower rings  ◠ wider gap  ＋ bigger ball  ✸ 5 extra balls  ✺ blast nearby balls'],
         ['×8', 'Combo', 'Score again quickly to build a multiplier, up to ×8 (shown top right).'],
@@ -1859,7 +1884,7 @@
       items: [
         ['◎', 'Ausbruch', 'Der Ball steckt in sich drehenden Ringen, jeder mit einer Lücke. Wische nach links oder rechts, um die Ringe zu drehen und die Lücke zum Ball zu bringen. Schlüpft er hindurch, zerspringt der Ring. Alle Ringe zerbrochen = Level geschafft; Schnelligkeit gibt Bonuspunkte.'],
         ['●', 'Wachsen', 'Bei jedem Aufprall wächst der Ball ein Stück und wechselt die Farbe. Füllt er den ganzen Kreis, ist die Runde gewonnen. Tippe, damit der Ball springt; trifft er den goldenen Bogen, wächst er dreimal so schnell.'],
-        ['⁂', 'Teilen', 'Bei jedem Aufprall kann sich ein Ball teilen. Tippe in die Arena, um neue Bälle hinzuzufügen (bis zu 100), und sieh zu, wie sich der Kreis mit Farbe füllt.'],
+        ['⁂', 'Teilen', 'Bei jedem Aufprall kann sich ein Ball teilen. Tippe in die Arena, um neue Bälle hinzuzufügen (standardmäßig bis zu 100, in den Einstellungen änderbar), und sieh zu, wie sich der Kreis mit Farbe füllt.'],
         ['◉', 'Platzen', 'Die Arena ist voller bunter Bälle. Gleichfarbige Bälle, die zusammenprallen, verschwinden; tippst du einen Ball an, platzt er mit allen berührenden Bällen seiner Farbe. Räum alle ab, um das Level zu schaffen; jedes neue Level bringt mehr Bälle und mehr Farben.'],
         ['★', 'Sterne & Extras', 'In der Arena tauchen kleine Symbole auf. Berühre sie mit einem Ball: ★ Punkte  ❄ langsamere Ringe  ◠ breitere Lücke  ＋ größerer Ball  ✸ 5 Extra-Bälle  ✺ sprengt Bälle in der Nähe'],
         ['×8', 'Combo', 'Punkte kurz hintereinander erhöhen den Multiplikator, bis ×8 (oben rechts).'],
